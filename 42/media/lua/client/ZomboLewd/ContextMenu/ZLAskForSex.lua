@@ -9,6 +9,7 @@ local ZomboLewd = require("ZomboLewd/ZomboLewd")
 
 local function onAskForSex(worldObjects, contextMenu, position, requester, target)
   DebugLog.log("[ZomboLewd] /onAskForSex/")
+  local WornedItems = {}
   local opts = PZAPI.ModOptions:getOptions("ZomboLewdFramework")
   local requesterFemale = requester:isFemale()
   local targetFemale    = target:isFemale()
@@ -20,7 +21,6 @@ local function onAskForSex(worldObjects, contextMenu, position, requester, targe
   if requesterFemale and targetFemale and sPosition ~= "Consent" then
     return
   end
-  local WornedItems = {}
   -- Determine number of male/female actors
   local maleCount, femaleCount
   if requesterFemale and targetFemale then
@@ -40,7 +40,6 @@ local function onAskForSex(worldObjects, contextMenu, position, requester, targe
   local randomIndex         = ZombRand(1, #availableAnimations + 1)
   local selectedAnimation   = availableAnimations[randomIndex]
   if not selectedAnimation then return end
-  local WornedItems = {}
 
   -- Мультиплеер: реальный удалённый игрок — сначала предложение, он соглашается.
   if contextMenu.Client.Multiplayer:isRemotePlayer(target) then
@@ -58,7 +57,7 @@ local function onAskForSex(worldObjects, contextMenu, position, requester, targe
     { requester, target },
     selectedAnimation,
     false,
-    true,
+    false,
     {                    
         Start = function(action)                        
             if opts and opts:getOption("box_SUndress")--[[@cast -?]]:getValue() then
@@ -90,7 +89,7 @@ local function playCustomAnim(worldObjects, contextMenu, requester, target, test
     { requester, target },
     anim_to_play,
     false,
-    true,
+    false,
     {                    
         Start = function(action)                        
             if opts:getOption("box_SUndress"):getValue() then

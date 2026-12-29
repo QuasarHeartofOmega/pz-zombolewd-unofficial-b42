@@ -14,6 +14,7 @@ if _G.ZomboLewdApplyBasicTraitsLoaded then return end
 _G.ZomboLewdApplyBasicTraitsLoaded = true
 
 local ZomboLewd = require("ZomboLewd/ZomboLewd")
+local ZLCompat  = require("ZomboLewd/ZLCompat")
 ---@type table
 local ActionEvents = ZomboLewd.AnimationHandler.ActionEvents
 
@@ -175,7 +176,11 @@ table.insert(ActionEvents.Perform, function(action)
 				end
 				if action.character:hasTrait(ZombolewdRegistries.Succuby) then	
 					DebugLog.log("[Zombolewd] Apply Succuby trait")		
-					otherCharacter:setVariable("MustDie", true)	
+					-- u1: only mark the target here. The kill is resolved on completion
+					-- (Complete handler below) and never from the abort path.
+					if otherCharacter:isZombie() then
+						otherCharacter:setVariable("MustDie", true)
+					end
 					bodyDamage:RestoreToFullHealth()
 				end
 			end
@@ -185,6 +190,36 @@ table.insert(ActionEvents.Perform, function(action)
 		stats:set(CharacterStat.PANIC,panic)
 	end
 end)
+
+-- u1: drain resolution. The Succuby marker is written from Update, but the target
+-- may only die once the scene actually completed: cancellations, queue loss and
+-- remote partners must never be killed.
+table.insert(ActionEvents.Complete, function(action)
+	local character = action.character
+	if character == nil or character:isZombie() then return end
+	local hasTrait = character:hasTrait(ZombolewdRegistries.Succuby)
+	local md = character:getModData()
+	for _, otherAction in ipairs(action.otherActions or {}) do
+		local target = otherAction.character
+		if target ~= nil and target ~= character
+				and not (type(target.isDead) == "function" and target:isDead())
+				and ZLCompat.mayDrain(target:isZombie(), hasTrait, md.zomboLewdSceneCompleted == true, false) then
+			DebugLog.log("[Zombolewd] Succuby drain resolved on a completed scene")
+			pcall(target.setFakeDead, target, true)
+			pcall(target.Kill, target, character)
+			pcall(target.setVariable, target, "MustDie", false)
+		end
+	end
+end)
+
+-- u1: the completion marker describes one scene, not the whole session.
+table.insert(ActionEvents.Stop, function(action)
+	local character = action.character
+	if character == nil then return end
+	local md = character:getModData()
+	if md then md.zomboLewdSceneCompleted = nil end
+end)
+
 ---@cast ActionEvents -?
 
 

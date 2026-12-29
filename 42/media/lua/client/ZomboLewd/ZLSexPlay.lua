@@ -4,6 +4,8 @@
 -- NOTE: we require the leaf modules directly (not "ZomboLewd/ZomboLewd")
 -- because ZomboLewd.lua requires this module at load time — that would create
 -- a circular require.
+require "TimedActions/ISTimedActionQueue"
+
 local AnimationUtils  = require("ZomboLewd/Animation/ZomboLewdAnimationUtils")
 local AnimationHandler = require("ZomboLewd/Animation/ZomboLewdAnimationHandler")
 local ZombieHandler    = require("ZomboLewd/ZomboLewdZombieHandler")
@@ -29,7 +31,15 @@ end
 
 --- Tell whether the given player is already inside a sex scene.
 function ZLSexPlay.isBusy(player)
-    return activeSexScenes[player] ~= nil or player:getVariableBoolean("AnimInProgress")
+    if not player then return false end
+    if activeSexScenes[player] ~= nil then return true end
+    -- u1: a bare variable can survive an aborted scene; trust it only while this
+    -- client actually holds a queued animation action for the character.
+    if player:getVariableBoolean("AnimInProgress") then
+        if ISTimedActionQueue.hasAction(player) then return true end
+        player:setVariable("AnimInProgress", false)
+    end
+    return false
 end
 
 --- Stop an ongoing sex scene for a player (used by other modules/tests).

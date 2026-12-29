@@ -1,0 +1,28 @@
+name: tests
+on: [push, pull_request]
+jobs:
+  lua:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: install lua
+        run: sudo apt-get update && sudo apt-get install -y lua5.1 lua-check
+      - name: syntax gate (all mod Lua must compile)
+        run: |
+          fail=0
+          for f in $(find 42 -name '*.lua'); do
+            luac5.1 -p "$f" || { echo "SYNTAX FAIL: $f"; fail=1; }
+          done
+          exit $fail
+      - name: unit tests
+        run: lua5.1 tests/u1_test.lua
+      - name: lint new code only
+        run: luacheck 42/media/lua/shared/ZomboLewd/ZLCompat.lua tests --std lua51
+      - name: asset guard (repo must stay text-only)
+        run: |
+          if git ls-files | grep -Ei '\.(png|jpg|jpeg|gif|bmp|webp|dds|tga|psd|glb|gltf|fbx|bin|anim|wav|mp3|ogg|flac|pack|pak|zip|7z|rar)$'; then
+            echo "MEDIA ASSET TRACKED - forbidden"; exit 1
+          fi
+      - name: legacy lint (informational, pre-existing globals)
+        continue-on-error: true
+        run: luacheck 42/media/lua --std lua51 --no-max-line-length

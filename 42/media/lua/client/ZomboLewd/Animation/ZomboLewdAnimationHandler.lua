@@ -23,6 +23,7 @@ local ISBaseTimedAction    = ISBaseTimedAction
 local ISTimedActionQueue   = ISTimedActionQueue
 local luautils             = luautils
 local ignoredKeyframeNames = {}
+local ZLCompat             = require("ZomboLewd/ZLCompat")
 
 -- Derive our custom action
 local ISAnimationAction = ISBaseTimedAction:derive("ISZomboLewdAnimationAction")
@@ -127,6 +128,20 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
     if actors[1]:isZombie() then
         DebugLog.log("Error: 1st actor cannot be a zombie")
         return
+    end
+
+    -- u1: reach gate. Without it a target selected from any distance was dragged to
+    -- the scene origin (origin is actors[1]), which read as a long-range teleport.
+    do
+        local a = actors[1]
+        for i = 2, #actors do
+            local b = actors[i]
+            local ok, why = ZLCompat.reach(a:getX(), a:getY(), a:getZ(), b:getX(), b:getY(), b:getZ())
+            if not ok then
+                DebugLog.log("[ZomboLewd] scene refused, actor " .. i .. " out of reach: " .. tostring(why))
+                return false
+            end
+        end
     end
 
     -- If second actor is a zombie, skip the walk-to-phase
@@ -253,6 +268,13 @@ end
 function ISAnimationAction:waitToStart()
     DebugLog.log("[Zombolewd] /ISAnimationAction:waitToStart/")    
     local continue = self.character:shouldBeTurning()
+    -- u1: bounded wait. A partner that never starts (declined consent, not loaded,
+    -- remote half not queued) must not lock this actor in an endless facing loop.
+    self.waitTicks = (self.waitTicks or 0) + 1
+    if ZLCompat.waitExpired(self.waitTicks) then
+        DebugLog.log("[ZomboLewd] waitToStart expired, releasing actor")
+        return false
+    end
     if self.character:isZombie() then
         DebugLog.log("fix waitToStart for zombie 1st char")   
         return false
@@ -294,22 +316,14 @@ local function realignActor(character, holdPos, facing)
     -- holdPos как правило позиция исходного персонажа
     if holdPos then
         local cx, cy, cz = character:getX(), character:getY(), character:getZ()
-        local dx = holdPos.x - cx
-        local dy = holdPos.y - cy
         local dz = math.abs(holdPos.z - cz)
-        --if math.abs(dx) > 0.35 or math.abs(dy) > 0.35 then
-        if math.abs(dx) > 0 or math.abs(dy) > 0 then
-            -- Big displacement: snap directly so the model does not wander off
-            if math.abs(dx) > 0.75 or math.abs(dy) > 0.75 then
-                character:setX(holdPos.x)
-                character:setY(holdPos.y)
-                -- Walk/lerp for small corrections so the character glides back
-            else
-                --character:setX(cx + dx * 0.4)
-                --character:setY(cy + dy * 0.4)
-                character:setX(holdPos.x)
-                character:setY(holdPos.y)
-            end
+        local mode = ZLCompat.realignMode(cx, cy, holdPos.x, holdPos.y)
+        if mode == "snap" then
+            character:setX(holdPos.x)
+            character:setY(holdPos.y)
+        elseif mode == "glide" then
+            character:setX(ZLCompat.glideStep(cx, holdPos.x))
+            character:setY(ZLCompat.glideStep(cy, holdPos.y))
         elseif dz > 0.05 then
             character:setZ(holdPos.z)
         end
@@ -391,10 +405,20 @@ function ISAnimationAction:complete()
         end
     end
 
+    -- u1: the drain trait resolves only on a completed scene. ApplyBasicTraits keeps
+    -- ownership of the trait check; this flag is the completion signal it must read.
+    self.character:getModData().zomboLewdSceneCompleted = true
+
+    -- u1: restoring a stale start position yanked the actor across the room (most
+    -- visible on solo actions). Restore only when the actor is still near it.
     if self.originalPos then
-        self.character:setX(self.originalPos.x)
-        self.character:setY(self.originalPos.y)
-        self.character:setZ(self.originalPos.z)
+        local okBack = ZLCompat.reach(self.character:getX(), self.character:getY(), self.character:getZ(),
+            self.originalPos.x, self.originalPos.y, self.originalPos.z, ZLCompat.MAX_RESTORE)
+        if okBack then
+            self.character:setX(self.originalPos.x)
+            self.character:setY(self.originalPos.y)
+            self.character:setZ(self.originalPos.z)
+        end
     end
 
     if self.callbacks and self.callbacks.Complete then
@@ -416,8 +440,9 @@ function ISAnimationAction:stop()
                 if other.character:getVariableBoolean("ZomboLewdNecroScene") then
                     -- Corpse scene: cleanup() restores the corpse state itself.
                 elseif other.character:getVariableBoolean("MustDie") then    
-                    other.character:setFakeDead(true)
-                    other.character:Kill(self.character)
+                    -- u1: stop() is the ABORT path (cancel, forceStop, queue loss).
+                    -- Killing here executed the drain trait on failed scenes.
+                    other.character:setVariable("MustDie", false)
                 else
                     if other.character:getVariableBoolean("isSubdued") then
                         other.character:setBumpType("onback")
@@ -464,6 +489,7 @@ function ISAnimationAction:start()
         cb(self)
     end
 
+    self.waitingStarted = true
     self.action:setTime(self.maxTime)
     self:setActionAnim(self.animation)
     self:setOverrideHandModels(nil, nil)

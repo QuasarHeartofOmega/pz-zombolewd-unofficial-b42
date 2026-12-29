@@ -115,6 +115,7 @@ function ZLMultiplayer.showSexAsk(args)
     end
 
     local text = getText("IGUI_SexAsk_Text", args.requesterName or "?", getText(args.positionKey or "ContextMenu_AskForSex_Consent"))
+    if not text or text == "" then text = (args.requesterName or "?") .. " proposes. Accept?" end
     local modal = ISModalDialog:new(
         0, 0, 320, 160,
         text,
@@ -254,6 +255,7 @@ local function onUpdate()
         if now - lastRetryMs < 250 then return end
         lastRetryMs = now
         if now - pendingSceneAt > 8000 then
+            DebugLog.log("[ZomboLewd] pending player scene dropped after 8s: partner object not resolvable")
             pendingScene = nil
             return
         end
