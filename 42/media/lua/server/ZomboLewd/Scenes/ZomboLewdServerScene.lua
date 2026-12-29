@@ -58,10 +58,13 @@ function Scene.startZombie(requester, args)
         at    = getTimestampMs(),
     }
 
-    if args.x and args.y and args.z then
-        local sq = getCell():getGridSquare(args.x, args.y, args.z)
-        if sq then
-            zombie:setSquare(sq)
+    -- u2: coordinates come from a client. Never move a server entity out of interaction range.
+    local rsq = requester and requester:getSquare()
+    if rsq and args.x and args.y and args.z then
+        local dx, dy = math.abs(args.x - rsq:getX()), math.abs(args.y - rsq:getY())
+        if args.z == rsq:getZ() and dx <= 3 and dy <= 3 then
+            local sq = getCell():getGridSquare(args.x, args.y, args.z)
+            if sq then zombie:setSquare(sq) end
         end
     end
 

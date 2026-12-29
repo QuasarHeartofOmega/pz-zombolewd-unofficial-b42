@@ -437,7 +437,8 @@ local function offerSexHandler(def, record, shell, player)
     else
         local started = false
         if type(Compat.startLocalScene) == "function" then
-            started = pcall(Compat.startLocalScene, player, shell)
+            local okCall, res = pcall(Compat.startLocalScene, player, shell)
+            started = okCall and res == true
         end
         if not started then
             local okZ, ZLSexPlay = pcall(require, "ZomboLewd/ZLSexPlay")

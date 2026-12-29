@@ -14,4 +14,7 @@ function H.finish()
     if H.failed > 0 then os.exit(1) end
 end
 H.ZLCompat = dofile("42/media/lua/shared/ZomboLewd/ZLCompat.lua")
+local pf = assert(io.open("42/PATCH_VERSION.txt", "r"))
+H.PATCH = pf:read("*a"):gsub("%s", "")
+pf:close()
 return H

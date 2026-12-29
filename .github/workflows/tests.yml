@@ -16,6 +16,8 @@ jobs:
           exit $fail
       - name: unit tests
         run: lua5.1 tests/u1_test.lua
+      - name: u2 unit tests
+        run: lua5.1 tests/u2_test.lua
       - name: lint new code only
         run: luacheck 42/media/lua/shared/ZomboLewd/ZLCompat.lua tests --std lua51
       - name: asset guard (repo must stay text-only)

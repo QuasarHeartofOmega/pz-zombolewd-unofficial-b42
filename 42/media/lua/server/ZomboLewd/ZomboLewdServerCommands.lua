@@ -9,6 +9,9 @@ local Scene         = require("ZomboLewd/Scenes/ZomboLewdServerScene")
 
 local ServerCommands = {}
 
+-- u2: [targetOnlineId][requesterOnlineId] = { anim, at }
+local pendingAsks = {}
+
 ServerCommands.Subdue = function(player, args)
 	if not (args and args.id) then return end
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
@@ -191,6 +194,10 @@ ServerCommands.AskSex = function(player, args)
 		end
 	end
 
+	local t = pendingAsks[target:getOnlineID()] or {}
+	t[player:getOnlineID()] = { anim = args.animationId, at = getTimestampMs() }
+	pendingAsks[target:getOnlineID()] = t
+
 	sendServerCommand(target, ZomboLewdConfig.CommandName, "SexAsk", {
 		requesterId   = player:getOnlineID(),
 		requesterName = player:getUsername(),
@@ -210,6 +217,12 @@ ServerCommands.AcceptSex = function(player, args)
 	local requester = Scene.findPlayerByOnlineId(args.requesterId)
 	if not requester then return end
 
+	-- u2: AcceptSex must prove a live proposal existed (TTL = client prompt timeout).
+	local t = pendingAsks[player:getOnlineID()]
+	local e = t and t[requester:getOnlineID()]
+	if not e or e.anim ~= args.animationId or getTimestampMs() - e.at > 30000 then return end
+	t[requester:getOnlineID()] = nil
+
 	Scene.startPlayers(requester, player, args.animationId)
 end
 
@@ -218,6 +231,8 @@ ServerCommands.DeclineSex = function(player, args)
 	if not (args and args.requesterId) then return end
 	local requester = Scene.findPlayerByOnlineId(args.requesterId)
 	if not requester then return end
+	local t = pendingAsks[player:getOnlineID()]
+	if t then t[requester:getOnlineID()] = nil end
 	sendServerCommand(requester, ZomboLewdConfig.CommandName, "SexDeclined", {
 		requesterId = player:getOnlineID(),
 		reason      = "declined",

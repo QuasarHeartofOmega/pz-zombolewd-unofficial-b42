@@ -36,11 +36,15 @@ function ZLSexPlay.isBusy(player)
     -- u1: a bare variable can survive an aborted scene; trust it only while this
     -- client actually holds a queued animation action for the character.
     if player:getVariableBoolean("AnimInProgress") then
-        if ISTimedActionQueue.hasAction(player) then return true end
+        if ISTimedActionQueue.hasActionType(player, "ISZomboLewdAnimationAction") then return true end
         player:setVariable("AnimInProgress", false)
     end
     return false
 end
+
+-- u2: single busy-state owner. The context menu used to keep its own table.
+function ZLSexPlay.markBusy(player, scene) activeSexScenes[player] = scene end
+function ZLSexPlay.clearBusy(player)       activeSexScenes[player] = nil   end
 
 --- Stop an ongoing sex scene for a player (used by other modules/tests).
 function ZLSexPlay.abort(player)
@@ -203,7 +207,7 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro)
         end
     else
         positions = positions or DefaultPositions
-        local sPosition = positions[ZombRand(1, #positions)]
+        local sPosition = positions[ZombRand(1, #positions + 1)]
         tags = { sPosition }
         if requesterFemale and targetFemale then
             tags[#tags + 1] = "f2f"
@@ -218,6 +222,14 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro)
     local selectedAnimation = availableAnimations[randomIndex]
     if not selectedAnimation then return false end
     local WornedItems       = {}
+    local dressed = false
+    local function dressOnce()
+        if dressed then return end
+        dressed = true
+        if opts and opts:getOption("box_SUndress"):getValue() then
+            ClothHandler.DressUp(player, WornedItems)
+        end
+    end
 
     -- Ensure the zombie is ground-level and clear any previous states
     targetZombie:setAlwaysKnockedDown(false)
@@ -314,21 +326,9 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro)
         {
             Update = function(action)
                 if Compat and type(Compat.refresh) == "function" then Compat.refresh(targetZombie) end
-                if necro and type(targetZombie.setBumpType) == "function" then
-                    -- Keep the corpse on the scene bump pose even if its AI state
-                    -- transitions try to clear bumpType.
-                    pcall(targetZombie.setBumpType, targetZombie, zombieAnim)
-                end
                 if activeSexScenes[player] then
                     activeSexScenes[player].timeOut = 0
                     activeSexScenes[player].action  = action
-                end
-            end,
-            WaitToStart = function(action)
-                scene.timeOut = (scene.timeOut or 0) + 1
-                if scene.timeOut > 250 then
-                    action:forceStop()
-                    DebugLog.log("[Zombolewd] Force-stopping action due to timeout")
                 end
             end,
             Start = function(action)
@@ -351,12 +351,11 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro)
                 end
             end,
             Stop = function(action)
+                dressOnce()
                 cleanup(player, targetZombie)
             end,
             Perform = function(action)
-                if opts:getOption("box_SUndress"):getValue() then
-                    ClothHandler.DressUp(player, WornedItems)
-                end
+                dressOnce()
                 cleanup(player, targetZombie)
             end,
         }
@@ -397,6 +396,14 @@ function ZLSexPlay.playWithRemote(me, partner, animationId)
 
     local opts      = PZAPI.ModOptions:getOptions("ZomboLewdFramework")
     local WornedItems = {}
+    local dressed = false
+    local function dressOnce()
+        if dressed then return end
+        dressed = true
+        if opts and opts:getOption("box_SUndress"):getValue() then
+            ClothHandler.DressUp(me, WornedItems)
+        end
+    end
 
     local function cleanup(p)
         activeSexScenes[p] = nil
@@ -434,12 +441,11 @@ function ZLSexPlay.playWithRemote(me, partner, animationId)
                 end
             end,
             Stop = function(action)
+                dressOnce()
                 cleanup(me)
             end,
             Perform = function(action)
-                if opts:getOption("box_SUndress"):getValue() then
-                    ClothHandler.DressUp(me, WornedItems)
-                end
+                dressOnce()
                 cleanup(me)
             end,
         },

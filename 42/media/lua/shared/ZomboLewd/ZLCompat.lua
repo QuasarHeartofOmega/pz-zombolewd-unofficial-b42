@@ -2,7 +2,7 @@
 -- every function takes plain values so the whole file is unit-testable off-game.
 local ZLCompat = {}
 
-ZLCompat.PATCH = "4.0.0-u1"
+ZLCompat.PATCH = "4.0.0-u2"
 ZLCompat.MAX_REACH = 1.5          -- tiles, horizontal, same z level
 ZLCompat.MAX_WAIT_TICKS = 250     -- matches the escape hatch already used by ZLSexPlay
 ZLCompat.REALIGN_DEADZONE = 0.35  -- below this drift do not touch coordinates at all
@@ -46,6 +46,17 @@ function ZLCompat.mayDrain(targetIsZombie, hasDrainTrait, completed, aborted)
     if aborted or not completed or not hasDrainTrait or not targetIsZombie then return false end
     return true
 end
+
+-- One-shot latch: true exactly once per scene table. Breaks the mutual
+-- forceComplete / forceStop recursion between two partner actions.
+function ZLCompat.claim(scene)
+    if type(scene) ~= "table" or scene.ended then return false end
+    scene.ended = true
+    return true
+end
+
+-- nil means "all tags required"; an explicit false must survive.
+function ZLCompat.tagsAll(v) return v ~= false end
 
 _G.ZLCompat = ZLCompat
 return ZLCompat

@@ -42,7 +42,7 @@ local function onZombieUpdate(zombie)
     -- тогда её квадрат совпадает с сохранённым. Для уже "виденных" (бродячих) зомби
     -- поиск не делаем — иначе прохожие возле связанного "становились" связанными.
     local firstSight = not md.zomboLewdSeen
-    md.zomboLewdSeen = true
+    if firstSight then md.zomboLewdSeen = true end
 
     if not zombie:getVariableBoolean("isSubdued") then
         pending[key] = nil

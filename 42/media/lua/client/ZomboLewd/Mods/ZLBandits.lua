@@ -34,7 +34,7 @@ if getActivatedMods():contains("Bandits2") then
 
     table.insert(ActionEvents.Start, function(action)
         DebugLog.log("[Zombolewd] /client/ZomboLewd/ZLModHanddler/ZLBandits.lua /Start/")
-        local otherAction = action.otherActions[2]
+        local otherAction = type(action.otherActions) == "table" and action.otherActions[2] or nil
         if otherAction then
             local bandit = otherAction.character
             if bandit:isZombie() and bandit:getVariableBoolean("Bandit") then 
@@ -42,7 +42,7 @@ if getActivatedMods():contains("Bandits2") then
                 local task = {
                     action	= "CustomAnim",	
                     anim	= otherAction.animation,	
-                    time	= action.duration,
+                    time	= action.maxTime,
                     state	= "NEW"	
                 }
                 -- Insert task into modData.brain.tasks for processing on client-side
@@ -58,44 +58,47 @@ if getActivatedMods():contains("Bandits2") then
 
     table.insert(ActionEvents.Update, function(action)
         --DebugLog.log("[Zombolewd] /client/ZomboLewd/ZLModHanddler/Bandits.lua /Update/")
-        local otherAction = action.otherActions[2]
+        local otherAction = type(action.otherActions) == "table" and action.otherActions[2] or nil
         if otherAction then
             local bandit = otherAction.character
             if bandit:isZombie() and bandit:getVariableBoolean("Bandit") then 
                 --DebugLog.log("bandit detected")               
                 -- Insert task into modData.brain.tasks for processing on client-side
                 local md = bandit:getModData()
-                md.brain.tasks.state = "WORKING"
+                local tasks = md.brain and md.brain.tasks
+                if type(tasks) == "table" and type(tasks[#tasks]) == "table" then
+                    tasks[#tasks].state = "WORKING"
+                end
             end
         end
     end)   
 
     table.insert(ActionEvents.Stop, function(action)
         local character = action.character
-        local otherAction = action.otherActions[2]
+        local otherAction = type(action.otherActions) == "table" and action.otherActions[2] or nil
         if character:isZombie() and  character:getVariableBoolean("Bandit") then
             DebugLog.log("[Zombolewd] /client/ZomboLewd/ZLModHanddler/ZLBandits.lua /Stop/ self")
             local md = character:getModData()
-            table.remove(md.brain.tasks)
+            if type(md.brain) == "table" and type(md.brain.tasks) == "table" then table.remove(md.brain.tasks) end
         end
         if otherAction then
             local bandit = otherAction.character
             if bandit:isZombie() and  bandit:getVariableBoolean("Bandit") then
                 DebugLog.log("[Zombolewd] /client/ZomboLewd/ZLModHanddler/ZLBandits.lua /Stop/ other")
                 local othermd = bandit:getModData()
-                table.remove(othermd.brain.tasks)
+                if type(othermd.brain) == "table" and type(othermd.brain.tasks) == "table" then table.remove(othermd.brain.tasks) end
             end
         end
     end)
 
     table.insert(ActionEvents.Perform, function(action)
-        local otherAction = action.otherActions[2]
+        local otherAction = type(action.otherActions) == "table" and action.otherActions[2] or nil
         if otherAction then
             local bandit = otherAction.character
             if bandit:isZombie() and  bandit:getVariableBoolean("Bandit") then
                 DebugLog.log("[Zombolewd] /client/ZomboLewd/ZLModHanddler/ZLBandits.lua /Perform/")
                 local othermd = bandit:getModData()
-                table.remove(othermd.brain.tasks)
+                if type(othermd.brain) == "table" and type(othermd.brain.tasks) == "table" then table.remove(othermd.brain.tasks) end
             end
         end
     end)   

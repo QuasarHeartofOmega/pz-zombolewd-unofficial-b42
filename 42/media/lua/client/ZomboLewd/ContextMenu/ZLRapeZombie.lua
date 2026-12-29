@@ -1,4 +1,4 @@
-local activeSexScenes = {}
+local ZLSexPlay = require("ZomboLewd/ZLSexPlay")
 --- Zombie and bandits nondefeat options
 local ListedPositions = { --- Add more if there will be more context menu options
     "Oral",
@@ -30,6 +30,14 @@ local function onRapeZombie(worldObjects, contextMenu, position, player, clicked
     return
   end
   local WornedItems = {}
+  local dressed = false
+  local function dressOnce()
+      if dressed then return end
+      dressed = true
+      if opts and opts:getOption("box_SUndress"):getValue() then
+          ZomboLewd.ClothHandler.DressUp(player, WornedItems)
+      end
+  end
   -- Ensure zombie is ground-level and clear any previous states
   clickedZombie:setAlwaysKnockedDown(false)
   clickedZombie:setKnockedDown(false)
@@ -60,11 +68,8 @@ local function onRapeZombie(worldObjects, contextMenu, position, player, clicked
 
   local Compat = _G.ZomboLewdProjectAlife
   local isNpc = Compat ~= nil and type(Compat.isShell) == "function" and Compat.isShell(clickedZombie)
-  -- Project A-Life NPC: reserve its animation so our scene is not overwritten
-  if Compat and type(Compat.hold) == "function" then Compat.hold(clickedZombie) end
-
   local function cleanup(player, clickedZombie)
-      activeSexScenes[player] = nil
+      ZLSexPlay.clearBusy(player)
       clickedZombie:setVariable("AnimInProgress", false)
       if Compat and type(Compat.endScene) == "function" then Compat.endScene(clickedZombie) end
       local wasTied
@@ -96,6 +101,9 @@ local function onRapeZombie(worldObjects, contextMenu, position, player, clicked
       updateSubduedMarker(clickedZombie)
   end
 
+  -- u2: lease only after all refusals, otherwise the shell stays held for 5 minutes.
+  if Compat and type(Compat.hold) == "function" then Compat.hold(clickedZombie) end
+
   -- Play with lifecycle callbacks
   contextMenu.Client.AnimationHandler.Play(
       nil,
@@ -106,20 +114,9 @@ local function onRapeZombie(worldObjects, contextMenu, position, player, clicked
       {
       Update = function(action)
         if Compat and type(Compat.refresh) == "function" then Compat.refresh(clickedZombie) end
-        if activeSexScenes[player] then
-            activeSexScenes[player].timeOut = 0
-            activeSexScenes[player].action  = action
-        end
-      end,
-      WaitToStart = function(action)
-        action.timeOut = (action.timeOut or 0) + 1
-        if action.timeOut > 250 then
-        action:forceStop()
-        DebugLog.log("Force-stopping action due to timeout")
-        end
       end,
       Start = function(action)
-        activeSexScenes[player] = { target = clickedZombie, timeOut = 0, action = action }
+        ZLSexPlay.markBusy(player, { target = clickedZombie, action = action })
         clickedZombie:setVariable("AnimInProgress", true)
         if opts:getOption("box_SUndress"):getValue() then
           DebugLog.log("[Zombolewd] /ZLRapeZombie.lua/ Try to undress...")                
@@ -135,15 +132,13 @@ local function onRapeZombie(worldObjects, contextMenu, position, player, clicked
         end
       end,
       Stop = function(action)
+        dressOnce()
         DebugLog.log("Rape zombie stopped")
         cleanup(player, clickedZombie)        
       end,
       Perform = function(action)
         DebugLog.log("Rape zombie performed")
-        if opts:getOption("box_SUndress"):getValue() then
-          DebugLog.log("[Zombolewd] /ZLRapeZombie.lua/ Try to dressup...")     
-          ZomboLewd.ClothHandler.DressUp(player,WornedItems) 
-        end                
+        dressOnce()
         cleanup(player, clickedZombie)      
       end
       }
@@ -158,6 +153,14 @@ end
 local function playCustomAnim(worldObjects, contextMenu, requester, target, test_anim)
   local opts = PZAPI.ModOptions:getOptions("ZomboLewdFramework")
   local WornedItems = {}
+  local dressed = false
+  local function dressOnce()
+      if dressed then return end
+      dressed = true
+      if opts and opts:getOption("box_SUndress"):getValue() then
+          ZomboLewd.ClothHandler.DressUp(requester, WornedItems)
+      end
+  end
   --local AnimfFileBuffer=getModFileReader("ZomboLewdFramework","Debug_Sex_Anim.txt",true)
   --local Anim_name=AnimfFileBuffer:readLine()
   --AnimfFileBuffer:close()
@@ -165,7 +168,7 @@ local function playCustomAnim(worldObjects, contextMenu, requester, target, test
   local anim_to_play = contextMenu.Client.AnimationUtils:getCurrentAnimation(test_anim)
   --Ensure zombie is ground-level and clear any previous states
   local function custom_cleanup(player, clickedZombie)
-    activeSexScenes[player] = nil
+    ZLSexPlay.clearBusy(player)
     clickedZombie:setUseless(true)
     clickedZombie:setAlwaysKnockedDown(true)
     clickedZombie:setForceFakeDead(true)
@@ -191,14 +194,12 @@ local function playCustomAnim(worldObjects, contextMenu, requester, target, test
             end
         end,
         Stop = function(action)
+          dressOnce()
           DebugLog.log("Rape zombie stopped")
           custom_cleanup(requester, target)        
         end,
         Perform = function(action)
-            if opts:getOption("box_SUndress"):getValue() then
-                DebugLog.log("[Zombolewd] /ZLAskForSex.lua/ Try to dressup...")     
-                ZomboLewd.ClothHandler.DressUp(requester,WornedItems) 
-            end    
+            dressOnce()
             custom_cleanup(requester, target)
         end
     }

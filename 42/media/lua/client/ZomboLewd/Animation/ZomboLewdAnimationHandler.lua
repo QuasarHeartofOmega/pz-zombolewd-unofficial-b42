@@ -118,6 +118,12 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
     disableCancel = disableCancel or false
     visualOther   = visualOther or false
 
+    -- u2: a stale id from a debug row or a relay must not reach AssignPositions.
+    if type(animationData) ~= "table" or type(animationData.actors) ~= "table" then
+        DebugLog.log("[ZomboLewd] Play refused: no animation data")
+        return false
+    end
+
     -- Must have at least one actor
     if #actors < 1 then
         DebugLog.log("Error: AnimationHandler.Play requires ≥1 actor")
@@ -128,20 +134,6 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
     if actors[1]:isZombie() then
         DebugLog.log("Error: 1st actor cannot be a zombie")
         return
-    end
-
-    -- u1: reach gate. Without it a target selected from any distance was dragged to
-    -- the scene origin (origin is actors[1]), which read as a long-range teleport.
-    do
-        local a = actors[1]
-        for i = 2, #actors do
-            local b = actors[i]
-            local ok, why = ZLCompat.reach(a:getX(), a:getY(), a:getZ(), b:getX(), b:getY(), b:getZ())
-            if not ok then
-                DebugLog.log("[ZomboLewd] scene refused, actor " .. i .. " out of reach: " .. tostring(why))
-                return false
-            end
-        end
     end
 
     -- If second actor is a zombie, skip the walk-to-phase
@@ -161,6 +153,23 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
             if actor ~= actors[1] then
                 local success = luautils.walkAdj(actor, actors[1]:getSquare(), true)
                 if not success then return end
+            end
+        end
+    end
+
+    -- u2: reach gate AFTER the walk phase. In u1 it ran before walkAdj, so any target
+    -- that needed approaching was refused before the walk could happen.
+    do
+        local a = actors[1]
+        for i = 2, #actors do
+            local b = actors[i]
+            local ok, why = ZLCompat.reach(a:getX(), a:getY(), a:getZ(), b:getX(), b:getY(), b:getZ())
+            if not ok then
+                DebugLog.log("[ZomboLewd] scene refused, actor " .. i .. " out of reach: " .. tostring(why))
+                if HaloTextHelper and not a:isZombie() then
+                    HaloTextHelper.addBadText(a, getText("IGUI_Phrase_out_of_reach"))
+                end
+                return false
             end
         end
     end
@@ -206,7 +215,8 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
             action.stopOnRun        = true
             action.ignoreHandsWounds= true
             action.maxTime          = assignedPos.stages[1].duration or ZomboLewdConfig.DefaultSexDuration
-            action.ended            = false  
+            action.ended            = false
+            action.completed        = false
             action.currentStage     = 1
             action.originalPos      = { x = actor:getX(), y = actor:getY(), z = actor:getZ() }
             action.originActor      = actors[1]
@@ -223,14 +233,6 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
             if disableCancel then
                 action.stopOnRun  = false
                 action.stopOnAim  = false
-            end
-
-            --сохраняю название анимации в файл (чтобы меньше искать по логам)
-            -- Build 42 removed getModFileWriter; getFileWriter(filename, createIfNull, append)
-            local AnimfFile = getFileWriter("AnimLog.txt", true, true)
-            if AnimfFile then
-                AnimfFile:write(action.animation.."\n")
-                AnimfFile:close()
             end
 
             table.insert(queuedActions, action)
@@ -272,8 +274,10 @@ function ISAnimationAction:waitToStart()
     -- remote half not queued) must not lock this actor in an endless facing loop.
     self.waitTicks = (self.waitTicks or 0) + 1
     if ZLCompat.waitExpired(self.waitTicks) then
-        DebugLog.log("[ZomboLewd] waitToStart expired, releasing actor")
-        return false
+        -- u2: false means START -> it began a solo scene with an absent partner.
+        DebugLog.log("[ZomboLewd] waitToStart expired, cancelling scene")
+        self:forceStop()
+        return true
     end
     if self.character:isZombie() then
         DebugLog.log("fix waitToStart for zombie 1st char")   
@@ -352,8 +356,10 @@ function ISAnimationAction:update()
             -- Re-assert the scene bump pose: AI state transitions (e.g. onground /
             -- getup after a necro reanimate) clear bumpType, which would leave the
             -- zombie/corpse in its idle pose while only the player animates.
-            if other.character:getVariableBoolean("AnimInProgress") then
-                pcall(other.character.setBumpType, other.character, other.animation)
+            -- u2: write only when the pose was actually cleared (was 2 writes/frame).
+            if other.character:getVariableBoolean("AnimInProgress")
+                    and other.character:getBumpType() ~= other.animation then
+                other.character:setBumpType(other.animation)
             end
         else              
             if other.character ~= self.character and not ISTimedActionQueue.hasAction(other) then
@@ -389,6 +395,9 @@ end
 
 function ISAnimationAction:complete()
     DebugLog.log("[Zombolewd] /ISAnimationAction:complete/")
+    -- u2: one-shot completion; partners drive each other via forceComplete/forceStop.
+    if not ZLCompat.claim(self) then return end
+    self.completed = true
     for _, other in ipairs(self.otherActions or {}) do
         if other.character ~= self.character then
             if other.character:isZombie() then
@@ -400,7 +409,7 @@ function ISAnimationAction:complete()
                     other.character:knockDown(false)
                 end
             else
-                other:forceComplete()
+                if not other.ended then other:forceComplete() end
             end
         end
     end
@@ -431,6 +440,8 @@ end
 
 function ISAnimationAction:stop()
     DebugLog.log("[Zombolewd] /ISAnimationAction:stop/")    
+    -- u2: one-shot. Never re-run the abort branch on an already finished scene.
+    if not ZLCompat.claim(self) then return end
     for _, other in ipairs(self.otherActions or {}) do
         if other.character ~= self.character then
             DebugLog.log("fix stop for zombie 2nd char") 
@@ -451,7 +462,7 @@ function ISAnimationAction:stop()
                     end
                 end
             else
-                other:forceStop()
+                if not other.ended then other:forceStop() end
             end
         end
     end
@@ -498,15 +509,23 @@ function ISAnimationAction:start()
     if self.character:isZombie() then
         DebugLog.log("fix start for zombie")     
         self.character:setBumpType(self.animation)
-        self.character:getModData().task.state = "WORKING"
+        -- u2: modData.task belongs to third-party AI mods and may be absent.
+        local md = self.character:getModData()
+        if type(md.task) == "table" then md.task.state = "WORKING" end
     end
 end
 
 function ISAnimationAction:animEvent(event, parameter)
     DebugLog.log("[Zombolewd] /ISAnimationAction:animEvent/")
     if not AnimationHandler.EventMarkerModules[event] and not ignoredKeyframeNames[event] then
-        AnimationHandler.EventMarkerModules[event] = 
-            require(string.format("ZomboLewd/Animation/Events/%s", event))
+        -- u2: require() THROWS on a missing module. Unknown keyframes must be ignored.
+        local ok, mod = pcall(require, string.format("ZomboLewd/Animation/Events/%s", event))
+        if ok and type(mod) == "function" then
+            AnimationHandler.EventMarkerModules[event] = mod
+        else
+            ignoredKeyframeNames[event] = true
+            DebugLog.log(string.format("ZomboLewd - Ignoring %s events from now on", event))
+        end
     end
 
     if AnimationHandler.EventMarkerModules[event] then

@@ -109,6 +109,11 @@ end
 --- Show a yes/no consent dialog for an incoming proposal.
 function ZLMultiplayer.showSexAsk(args)
     if not isClient() or not args then return end
+    -- u2: a second proposal used to overwrite .prompt and leak the first modal.
+    if ZLMultiplayer.prompt then
+        ZLMultiplayer.declineSex(args)
+        return
+    end
     if ZLSexPlay.isBusy(getPlayer()) then
         ZLMultiplayer.declineSex(args)
         return

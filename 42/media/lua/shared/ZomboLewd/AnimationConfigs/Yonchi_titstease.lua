@@ -9,7 +9,7 @@ table.insert(ZomboLewdAnimationData, {
 			gender = "Female",
 			stages = {
                 {
-					perform = "yonchi_titstease",
+					perform = "Yonchi_titstease",
 					duration = 1000
 				}
 			}

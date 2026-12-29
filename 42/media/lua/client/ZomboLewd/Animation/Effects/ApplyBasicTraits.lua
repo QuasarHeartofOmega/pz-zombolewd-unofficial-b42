@@ -46,6 +46,22 @@ local function optionNumber(name, default)
     return value
 end
 
+-- u2: options were re-read through PZAPI (2 pcall each) 4x per actor per tick.
+local optCache, optCacheAt = nil, 0
+local function sceneOptions()
+	local now = getTimestampMs()
+	if optCache and now - optCacheAt < 1000 then return optCache end
+	optCache = {
+		fitness = optionEnabled("box_SFitness"),
+		cure    = optionEnabled("box_SCureZ"),
+		stress  = optionNumber("slider_StressDecrease", 0.002),
+		panic   = optionNumber("slider_PanicDecrease", 0.005),
+		unhappy = optionNumber("slider_UnhappinessDecrease", 2),
+	}
+	optCacheAt = now
+	return optCache
+end
+
 -- Adjusts stress, unhappiness, boredom etc during ongoing animations
 table.insert(ActionEvents.Update, function(action)
 	local character = action.character
@@ -64,14 +80,14 @@ table.insert(ActionEvents.Update, function(action)
 			for _, otherAction in ipairs(action.otherActions) do
 				local otherCharacter = otherAction.character
 
-				if character:hasTrait(ZombolewdRegistries.Misogynist) then
+				if otherCharacter ~= character and character:hasTrait(ZombolewdRegistries.Misogynist) then
 					if otherCharacter:isFemale() then
 						stress = stress +0.002
 						unhappiness = unhappiness + 0.005
 					end
 				end
 
-				if character:hasTrait(ZombolewdRegistries.Misandrist) then
+				if otherCharacter ~= character and character:hasTrait(ZombolewdRegistries.Misandrist) then
 					if not otherCharacter:isFemale() then
 						stress = stress +0.002
 						unhappiness = unhappiness + 0.005
@@ -84,15 +100,15 @@ table.insert(ActionEvents.Update, function(action)
 			stress = stress -0.002
 			unhappiness = unhappiness - 0.005
 		end
-		if optionEnabled("box_SFitness") then
+		if sceneOptions().fitness then
 			--DebugLog.log("[Zombolewd] Improve Fitness (+0.05) and Strength(+0.02)")
 			character:getXp():AddXP(Perks.Fitness, 0.05)
 			character:getXp():AddXP(Perks.Strength, 0.02)
 		end
 		--- Decrease stress/panic/unhappiness (configurable in ModOptionsZomboLewd.lua)
-		stress = stress - optionNumber("slider_StressDecrease", 0.002)
-		panic = panic - optionNumber("slider_PanicDecrease", 0.005)
-		unhappiness = unhappiness - optionNumber("slider_UnhappinessDecrease", 2)
+		stress = stress - sceneOptions().stress
+		panic = panic - sceneOptions().panic
+		unhappiness = unhappiness - sceneOptions().unhappy
 		--- Decrease boredom
 		boredom = boredom - 0.002
 		--- Increase wetness
@@ -120,14 +136,14 @@ table.insert(ActionEvents.Perform, function(action)
 		if action.otherActions then
 			for _, otherAction in ipairs(action.otherActions) do
 				local otherCharacter = otherAction.character
-				if otherCharacter:isZombie() then
+				if otherCharacter ~= character and otherCharacter:isZombie() then
 					if action.character:hasTrait(ZombolewdRegistries.Necrophiliac) then
 						DebugLog.log("[Zombolewd] Apply Necrophiliac trait")
-						unhappiness = unhappiness - optionNumber("slider_UnhappinessDecrease", 2)*3
-						stress = stress - optionNumber("slider_StressDecrease", 0.002)*3
-						panic = panic - optionNumber("slider_PanicDecrease", 0.005)*3
+						unhappiness = unhappiness - sceneOptions().unhappy*3
+						stress = stress - sceneOptions().stress*3
+						panic = panic - sceneOptions().panic*3
 					end
-					if optionEnabled("box_SCureZ") then
+					if sceneOptions().cure then
 						DebugLog.log("[Zombolewd] Try to cure zombification")  
 						DebugLog.log(string.format("ZOMBIE_INFECTION level: %s", tostring(stats:get(CharacterStat.ZOMBIE_INFECTION))))   
 						DebugLog.log(string.format("ZOMBIE_FEVER level: %s", tostring(stats:get(CharacterStat.ZOMBIE_FEVER))))
@@ -174,7 +190,7 @@ table.insert(ActionEvents.Perform, function(action)
 						DebugLog.log(string.format("ZOMBIE_INFECTION new level: %s", tostring(stats:get(CharacterStat.ZOMBIE_INFECTION))))
 					end
 				end
-				if action.character:hasTrait(ZombolewdRegistries.Succuby) then	
+				if otherCharacter ~= character and action.character:hasTrait(ZombolewdRegistries.Succuby) then	
 					DebugLog.log("[Zombolewd] Apply Succuby trait")		
 					-- u1: only mark the target here. The kill is resolved on completion
 					-- (Complete handler below) and never from the abort path.
@@ -203,13 +219,21 @@ table.insert(ActionEvents.Complete, function(action)
 		local target = otherAction.character
 		if target ~= nil and target ~= character
 				and not (type(target.isDead) == "function" and target:isDead())
-				and ZLCompat.mayDrain(target:isZombie(), hasTrait, md.zomboLewdSceneCompleted == true, false) then
+				and ZLCompat.mayDrain(target:isZombie(), hasTrait, action.completed == true and md.zomboLewdSceneCompleted == true, false) then
 			DebugLog.log("[Zombolewd] Succuby drain resolved on a completed scene")
 			pcall(target.setFakeDead, target, true)
 			pcall(target.Kill, target, character)
 			pcall(target.setVariable, target, "MustDie", false)
 		end
 	end
+end)
+
+-- u2: a completion marker must never survive into the next scene.
+table.insert(ActionEvents.Start, function(action)
+	local character = action.character
+	if character == nil then return end
+	local md = character:getModData()
+	if md then md.zomboLewdSceneCompleted = nil end
 end)
 
 -- u1: the completion marker describes one scene, not the whole session.

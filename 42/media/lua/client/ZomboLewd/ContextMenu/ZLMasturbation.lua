@@ -3,6 +3,14 @@ local ZomboLewd = require("ZomboLewd/ZomboLewd")
 local function onMastrubate(worldObjects, contextMenu, anim, player)
     local opts = PZAPI.ModOptions:getOptions("ZomboLewdFramework")
     local WornedItems = {}
+    local dressed = false
+    local function dressOnce()
+        if dressed then return end
+        dressed = true
+        if opts and opts:getOption("box_SUndress"):getValue() then
+            ZomboLewd.ClothHandler.DressUp(player, WornedItems)
+        end
+    end
     contextMenu.Client.AnimationHandler.Play(
         worldObjects,
         {player},
@@ -16,11 +24,11 @@ local function onMastrubate(worldObjects, contextMenu, anim, player)
                     WornedItems = ZomboLewd.ClothHandler.Undress(player)
                 end
             end,
+            Stop = function(action)
+                dressOnce()
+            end,
             Perform = function(action)
-                if opts:getOption("box_SUndress"):getValue() then
-                    DebugLog.log("[Zombolewd] Try to dressup...")     
-                    ZomboLewd.ClothHandler.DressUp(player,WornedItems) 
-                end    
+                dressOnce()
             end
         }
     )

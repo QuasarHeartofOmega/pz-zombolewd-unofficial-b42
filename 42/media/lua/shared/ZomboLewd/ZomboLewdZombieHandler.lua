@@ -518,9 +518,9 @@ local function _ZLOnZombieUpdate(zombie)
         return
     end
 
+    -- u2: MustDie is a REQUEST. Only the completion handler in ApplyBasicTraits may kill,
+    -- gated by ZLCompat.mayDrain. Executing it here killed targets on aborted scenes.
     if zombie:getVariableBoolean("MustDie") then
-        DebugLog.log(string.format("[Zombolewd] /_ZLOnZombieUpdate/ Found MustDie zombie %d ...killed", zombie:getID()))
-        zombie:becomeCorpse()
         return
     end
 

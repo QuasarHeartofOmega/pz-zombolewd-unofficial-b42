@@ -15,8 +15,6 @@ local function onAskForSex(worldObjects, contextMenu, position, requester, targe
   DebugLog.log("[Zombolewd] /onAskForSex/")
   local opts = PZAPI.ModOptions:getOptions("ZomboLewdFramework")
   local Compat = _G.ZomboLewdProjectAlife
-  -- Project A-Life NPC: reserve its animation so our scene is not overwritten
-  if Compat and type(Compat.hold) == "function" then Compat.hold(target) end
   local requesterFemale = requester:isFemale()
   local targetFemale    = target:isFemale()
   if not requesterFemale and not targetFemale then
@@ -49,6 +47,14 @@ local function onAskForSex(worldObjects, contextMenu, position, requester, targe
   local selectedAnimation   = availableAnimations[randomIndex]
   if not selectedAnimation then return end
   local WornedItems = {}
+  local dressed = false
+  local function dressOnce()
+      if dressed then return end
+      dressed = true
+      if opts and opts:getOption("box_SUndress"):getValue() then
+          ZomboLewd.ClothHandler.DressUp(requester, WornedItems)
+      end
+  end
 
   local function finishTarget()
     target:setVariable("AnimInProgress", false)
@@ -77,6 +83,9 @@ local function onAskForSex(worldObjects, contextMenu, position, requester, targe
     end
   end
 
+  -- u2: lease only after all refusals (was before the same-sex / animation checks).
+  if Compat and type(Compat.hold) == "function" then Compat.hold(target) end
+
   contextMenu.Client.AnimationHandler.Play(
     worldObjects,
     { requester, target },
@@ -104,13 +113,11 @@ local function onAskForSex(worldObjects, contextMenu, position, requester, targe
             end
         end,
         Stop = function(action)
+            dressOnce()
             finishTarget()
         end,
         Perform = function(action)
-          if opts:getOption("box_SUndress"):getValue() then
-                DebugLog.log("[Zombolewd] /ZLHandleZombie.lua/ Try to dressup...")     
-                ZomboLewd.ClothHandler.DressUp(requester,WornedItems) 
-            end    
+          dressOnce()
           finishTarget()
         end
     }

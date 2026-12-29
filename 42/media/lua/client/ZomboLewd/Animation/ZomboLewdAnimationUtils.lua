@@ -1,5 +1,6 @@
 ---@diagnostic disable: unnecessary-if
 local Animations = {}
+local ZLCompat = require("ZomboLewd/ZLCompat")
 
 local ZomboLewdAnimationData = ZomboLewdAnimationData --заполняется в файликах из папки AnimationConfigs
 
@@ -31,7 +32,7 @@ function Animations:getAnimations(actorCount, males, females, tagsToSearch, tags
 	females = females or -1
 	tagsToSearch = tagsToSearch or {}
 	tagsBlacklist = tagsBlacklist or {}
-	allTagsRequired = allTagsRequired or true
+	allTagsRequired = ZLCompat.tagsAll(allTagsRequired)
 
 	local viableAnimations = {}
 

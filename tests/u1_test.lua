@@ -2,7 +2,7 @@
 local H = dofile("tests/harness.lua")
 local C = H.ZLCompat
 
-H.check(C.PATCH == "4.0.0-u1", "patch marker")
+H.check(C.PATCH == H.PATCH, "patch marker matches PATCH_VERSION.txt")
 H.check(select(1, C.reach(10, 10, 0, 10.5, 10, 0)) == true, "adjacent target allowed")
 H.check(select(2, C.reach(10, 10, 0, 60, 60, 0)) == "far", "kilometre target refused")
 H.check(select(2, C.reach(10, 10, 0, 10, 10, 1)) == "zlevel", "other floor refused")
