@@ -62,6 +62,17 @@ local function sceneOptions()
 	return optCache
 end
 
+-- u3: feed gate. The heal had no living-target check and no once-per-target
+-- marker, so corpses could be farmed indefinitely.
+local function zlCanFeed(target)
+	local dead = type(target.isDead) == "function" and target:isDead() or false
+	local fake = type(target.isFakeDead) == "function" and target:isFakeDead() or false
+	local md = type(target.getModData) == "function" and target:getModData() or {}
+	local necro = type(target.getVariableBoolean) == "function"
+		and target:getVariableBoolean("ZomboLewdNecroScene") or false
+	return ZLCompat.mayFeed(dead == true, fake == true, md.zomboLewdDrained == true, necro == true)
+end
+
 -- Adjusts stress, unhappiness, boredom etc during ongoing animations
 table.insert(ActionEvents.Update, function(action)
 	local character = action.character
@@ -194,10 +205,12 @@ table.insert(ActionEvents.Perform, function(action)
 					DebugLog.log("[Zombolewd] Apply Succuby trait")		
 					-- u1: only mark the target here. The kill is resolved on completion
 					-- (Complete handler below) and never from the abort path.
-					if otherCharacter:isZombie() then
-						otherCharacter:setVariable("MustDie", true)
+					if zlCanFeed(otherCharacter) then
+						if otherCharacter:isZombie() then
+							otherCharacter:setVariable("MustDie", true)
+						end
+						bodyDamage:RestoreToFullHealth()
 					end
-					bodyDamage:RestoreToFullHealth()
 				end
 			end
 		end
@@ -221,8 +234,20 @@ table.insert(ActionEvents.Complete, function(action)
 				and not (type(target.isDead) == "function" and target:isDead())
 				and ZLCompat.mayDrain(target:isZombie(), hasTrait, action.completed == true and md.zomboLewdSceneCompleted == true, false) then
 			DebugLog.log("[Zombolewd] Succuby drain resolved on a completed scene")
-			pcall(target.setFakeDead, target, true)
-			pcall(target.Kill, target, character)
+			if isClient() then
+				-- u3: the kill is server-authoritative in MP; a client-side Kill
+				-- on a server-owned zombie desyncs or gets reverted.
+				sendClientCommand(getPlayer(), ZomboLewdConfig.CommandName, "Drain",
+					{ id = target:getOnlineID() })
+			else
+				pcall(target.setFakeDead, target, true)
+				pcall(target.Kill, target, character)
+				local tmd = type(target.getModData) == "function" and target:getModData() or nil
+				if type(tmd) == "table" then
+					tmd.zomboLewdDrained = true
+					tmd.zomboLewdClothes = nil
+				end
+			end
 			pcall(target.setVariable, target, "MustDie", false)
 		end
 	end

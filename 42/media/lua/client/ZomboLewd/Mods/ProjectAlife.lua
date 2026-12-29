@@ -435,14 +435,10 @@ local function offerSexHandler(def, record, shell, player)
                 { id = shell:getOnlineID() })
         end
     else
-        local started = false
+        -- u3: startLocalScene IS playWithZombie; the old fallback re-ran the same
+        -- refused call with side effects (hold/Subdue/knockdown) a second time.
         if type(Compat.startLocalScene) == "function" then
-            local okCall, res = pcall(Compat.startLocalScene, player, shell)
-            started = okCall and res == true
-        end
-        if not started then
-            local okZ, ZLSexPlay = pcall(require, "ZomboLewd/ZLSexPlay")
-            if okZ and ZLSexPlay then pcall(ZLSexPlay.playWithZombie, player, shell) end
+            pcall(Compat.startLocalScene, player, shell)
         end
     end
     return line, "answered"

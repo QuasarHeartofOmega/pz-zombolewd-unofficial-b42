@@ -105,6 +105,15 @@ function ClothHandler.DressUpZombie(Zombie)
     if not Zombie or type(Zombie.getModData) ~= "function" then return false end
     local md = Zombie:getModData()
     if type(md) ~= "table" or md.zomboLewdClothes == nil then return false end
+    -- u3: dead targets must not be re-dressed; drop the stale snapshot too.
+    if type(Zombie.isDead) == "function" and Zombie:isDead() then
+        md.zomboLewdClothes = nil
+        return false
+    end
+    if md.ProjectALifeCorpseOf ~= nil then
+        md.zomboLewdClothes = nil
+        return false
+    end
     local data = md.zomboLewdClothes
     md.zomboLewdClothes = nil
     local ok = _restoreVisuals(Zombie, data)
@@ -224,6 +233,12 @@ function ClothHandler.Undress(Character)
         triggerEvent("OnClothingUpdated", Character)
     end
     DebugLog.log("Uneqip weapon...")    
+    -- u3: remember hands so DressUp can restore weapons after the scene.
+    ClothHandler._hands = ClothHandler._hands or {}
+    ClothHandler._hands[Character] = {
+        Character:getPrimaryHandItem(),
+        Character:getSecondaryHandItem(),
+    }
     Character:setPrimaryHandItem(nil)
     Character:setSecondaryHandItem(nil)
     return ResultClothes
@@ -235,6 +250,13 @@ function ClothHandler.DressUp(Character,CharacterClothes)
         for _, item in ipairs(CharacterClothes) do    
             ISTimedActionQueue.add(ISWearClothing:new(Character, item))
         end
+    end
+    -- u3: restore hands even when no clothes were removed.
+    local hands = ClothHandler._hands and ClothHandler._hands[Character]
+    if hands then
+        if hands[1] then Character:setPrimaryHandItem(hands[1]) end
+        if hands[2] then Character:setSecondaryHandItem(hands[2]) end
+        ClothHandler._hands[Character] = nil
     end
 end
 

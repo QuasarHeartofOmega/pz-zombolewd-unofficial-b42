@@ -27,6 +27,12 @@ local function onAskForSex(worldObjects, contextMenu, position, requester, targe
   end
   print("Requester isFemale =", requesterFemale, "Target isFemale =", targetFemale)
   print("Requester isZombie =", requester:isZombie(), "Target isZombie =", target:isZombie())
+  -- u3: execution re-check. The menu gate alone let stale targets through.
+  local zlNpc = Compat and type(Compat.isShell) == "function" and Compat.isShell(target)
+  if not zlNpc and not target:getVariableBoolean("isSubdued")
+      and target:getModData().isSubdued ~= true then
+    return
+  end
   -- Determine number of male/female actors
   local maleCount, femaleCount
   if requesterFemale and targetFemale then
@@ -160,7 +166,10 @@ return function(ContextMenuClass, character, clickedZombie, context, worldObject
   local isNpc = Compat ~= nil and type(Compat.isShell) == "function" and Compat.isShell(clickedZombie)
   local bothFemale = character:isFemale() and clickedZombie:isFemale()
 
-  if clickedZombie:isUseless() or isNpc then
+  -- u3: isUseless() is set by every past scene's cleanup and survives standing
+  -- up; gate on the actual tied state instead.
+  if clickedZombie:getVariableBoolean("isSubdued")
+      or clickedZombie:getModData().isSubdued == true or isNpc then
     local sOption = context:addOption(getText("ContextMenu_AskForSex"), worldObjects)	
     local sSexSubMenu = ISContextMenu:getNew(context)	
     context:addSubMenu(sOption, sSexSubMenu)

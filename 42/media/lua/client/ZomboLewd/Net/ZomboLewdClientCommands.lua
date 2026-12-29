@@ -5,6 +5,9 @@ local ZombieHandler  = require("ZomboLewd/ZomboLewdZombieHandler")
 local ZLMultiplayer  = require("ZomboLewd/ZLMultiplayer")
 
 local ClientCommands = {}
+-- u3: these were bare globals; nothing in the mod assigns them. Bind locally.
+local ZombieHandler = require("ZomboLewd/ZomboLewdZombieHandler")
+local ZLMultiplayer = require("ZomboLewd/ZLMultiplayer")
 
 ClientCommands.Subdue = function(args)
 	if not (args and args.id) then return end
@@ -32,7 +35,7 @@ ClientCommands.StartSceneWith = function(args)
 	if not (args and args.id) then return end
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
 	if not zombie or zombie:isDead() then return end
-	local Compat = ZomboLewdProjectAlife
+	local Compat = _G.ZomboLewdProjectAlife
 	if Compat and type(Compat.startLocalScene) == "function" then
 		Compat.startLocalScene(getPlayer(), zombie)
 	end

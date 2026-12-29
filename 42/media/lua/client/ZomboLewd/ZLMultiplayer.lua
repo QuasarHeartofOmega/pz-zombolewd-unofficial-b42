@@ -53,7 +53,7 @@ function ZLMultiplayer.isRemotePlayer(obj)
     if not obj then return false end
     if not instanceof(obj, "IsoPlayer") then return false end
     if obj == getPlayer() then return false end
-    if (getWorld():getGameMode() or "") ~= "Multiplayer" then return false end
+    if not (isClient() or isServer()) then return false end
 
     -- локальная кооперация (несколько игроков на одной машине) — не remote:
     -- оба персонажа управляются локально, прямая сцена работает.
@@ -109,6 +109,13 @@ end
 --- Show a yes/no consent dialog for an incoming proposal.
 function ZLMultiplayer.showSexAsk(args)
     if not isClient() or not args then return end
+    -- u3: an expired prompt must be swept even if .prompt leaked non-nil,
+    -- otherwise every later proposal is auto-declined for the whole session.
+    if ZLMultiplayer.promptDeadlineMs and getTimestampMs() >= ZLMultiplayer.promptDeadlineMs then
+        local old = ZLMultiplayer.promptArgs
+        ZLMultiplayer._dismissPrompt()
+        if old then ZLMultiplayer.declineSex(old) end
+    end
     -- u2: a second proposal used to overwrite .prompt and leak the first modal.
     if ZLMultiplayer.prompt then
         ZLMultiplayer.declineSex(args)
@@ -150,8 +157,10 @@ function ZLMultiplayer._dismissPrompt()
     ZLMultiplayer.prompt          = nil
     ZLMultiplayer.promptArgs      = nil
     ZLMultiplayer.promptDeadlineMs = nil
-    if prompt and prompt:getIsVisible() then
-        prompt:destroy()
+    if prompt then
+        pcall(function()
+            if prompt:getIsVisible() then prompt:destroy() end
+        end)
     end
 end
 
@@ -245,14 +254,14 @@ end
 --------------------------------------------------------------------------------
 
 local function onUpdate()
+    -- u3: sweep by deadline alone; do not require .prompt to be non-nil.
     if ZLMultiplayer.promptDeadlineMs
         and getTimestampMs() >= ZLMultiplayer.promptDeadlineMs
-        and ZLMultiplayer.prompt
     then
         local args = ZLMultiplayer.promptArgs
         ZLMultiplayer._dismissPrompt()
         -- не отвечено вовремя — считаем отказом
-        ZLMultiplayer.declineSex(args)
+        if args then ZLMultiplayer.declineSex(args) end
     end
 
     if pendingScene then

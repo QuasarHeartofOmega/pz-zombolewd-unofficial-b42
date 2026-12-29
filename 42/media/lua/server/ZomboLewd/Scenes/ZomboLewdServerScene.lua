@@ -56,11 +56,13 @@ function Scene.startZombie(requester, args)
     modData.zomboLewdScene = {
         anim  = args.zombieAnim,
         at    = getTimestampMs(),
+        durMs = type(args.durationMs) == "number" and args.durationMs or 30000,
     }
 
     -- u2: coordinates come from a client. Never move a server entity out of interaction range.
     local rsq = requester and requester:getSquare()
-    if rsq and args.x and args.y and args.z then
+    -- u3: truthy is not a type; a non-number from a client must not throw.
+    if rsq and type(args.x) == "number" and type(args.y) == "number" and type(args.z) == "number" then
         local dx, dy = math.abs(args.x - rsq:getX()), math.abs(args.y - rsq:getY())
         if args.z == rsq:getZ() and dx <= 3 and dy <= 3 then
             local sq = getCell():getGridSquare(args.x, args.y, args.z)
@@ -134,14 +136,30 @@ end
 -- bump animation applied so viewers never lose it to idle resets.
 local function onZombieUpdate(zombie)
     if not isServer() then return end
-    local scene = zombie:getModData().zomboLewdScene
+    local md = zombie:getModData()
+    -- u3: expire abandoned necro leases (client crashed / never sent NecroEnd).
+    local lease = md.zomboLewdNecroLease
+    if lease and getTimestampMs() > (lease.untilMs or 0) then
+        md.zomboLewdNecroLease = nil
+        pcall(zombie.setVariable, zombie, "ZomboLewdNecroScene", false)
+        pcall(zombie.setFakeDead, zombie, true)
+        pcall(zombie.setUseless, zombie, true)
+    end
+    local scene = md.zomboLewdScene
     if not (scene and scene.anim) then return end
-    if zombie:getVariableBoolean("AnimInProgress") then return end
-
-    -- применяем не чаще ~700 мс, чтобы не спамить синхронизацией
-    if getTimestampMs() - (scene.at or 0) < 700 then return end
+    -- u3: AnimInProgress is client-only (always false here). The old code
+    -- re-set the bump every 700 ms, restarting the one-shot anim from frame 0.
+    -- Re-assert ONLY when the pose string was actually lost, and only within
+    -- the scene duration window.
+    local nowMs = getTimestampMs()
+    if nowMs - (scene.at or 0) > (scene.durMs or 30000) then
+        md.zomboLewdScene = nil
+        return
+    end
+    if zombie:getBumpType() == scene.anim then return end
+    if nowMs - (scene.lastFix or 0) < 700 then return end
     zombie:setBumpType(scene.anim)
-    scene.at = getTimestampMs()
+    scene.lastFix = nowMs
 end
 
 Events.OnZombieUpdate.Add(onZombieUpdate)

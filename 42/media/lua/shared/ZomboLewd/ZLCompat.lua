@@ -2,7 +2,7 @@
 -- every function takes plain values so the whole file is unit-testable off-game.
 local ZLCompat = {}
 
-ZLCompat.PATCH = "4.0.0-u2"
+ZLCompat.PATCH = "4.0.0-u3"
 ZLCompat.MAX_REACH = 1.5          -- tiles, horizontal, same z level
 ZLCompat.MAX_WAIT_TICKS = 250     -- matches the escape hatch already used by ZLSexPlay
 ZLCompat.REALIGN_DEADZONE = 0.35  -- below this drift do not touch coordinates at all
@@ -26,11 +26,13 @@ function ZLCompat.reach(ax, ay, az, bx, by, bz, maxDist)
 end
 
 -- "none" | "glide" | "snap"
-function ZLCompat.realignMode(cx, cy, hx, hy)
+function ZLCompat.realignMode(cx, cy, hx, hy, deadzone, snap)
     if not (num(cx) and num(cy) and num(hx) and num(hy)) then return "none" end
+    local dz = deadzone or ZLCompat.REALIGN_DEADZONE
+    local sn = snap or ZLCompat.REALIGN_SNAP
     local dx, dy = math.abs(hx - cx), math.abs(hy - cy)
-    if dx <= ZLCompat.REALIGN_DEADZONE and dy <= ZLCompat.REALIGN_DEADZONE then return "none" end
-    if dx > ZLCompat.REALIGN_SNAP or dy > ZLCompat.REALIGN_SNAP then return "snap" end
+    if dx <= dz and dy <= dz then return "none" end
+    if dx > sn or dy > sn then return "snap" end
     return "glide"
 end
 
@@ -57,6 +59,13 @@ end
 
 -- nil means "all tags required"; an explicit false must survive.
 function ZLCompat.tagsAll(v) return v ~= false end
+
+-- u3: the drain trait may feed ONLY from a living, never-drained target.
+-- Pure helper so the rule is unit-testable off-game.
+function ZLCompat.mayFeed(targetDead, targetFakeDead, alreadyDrained, necroScene)
+    if targetDead or targetFakeDead or alreadyDrained or necroScene then return false end
+    return true
+end
 
 _G.ZLCompat = ZLCompat
 return ZLCompat

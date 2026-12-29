@@ -58,14 +58,9 @@ local function offerSexHandler(def, record, shell, player)
     else
         -- single-player: same Lua state, start the client half directly
         local Compat = _G.ZomboLewdProjectAlife
-        local started = false
+        -- u3: startLocalScene IS playWithZombie; no second run of a refused call.
         if Compat and type(Compat.startLocalScene) == "function" then
-            local okCall, res = pcall(Compat.startLocalScene, player, shell)
-            started = okCall and res == true
-        end
-        if not started then
-            local okZ, ZLSexPlay = pcall(require, "ZomboLewd/ZLSexPlay")
-            if okZ and ZLSexPlay then pcall(ZLSexPlay.playWithZombie, player, shell) end
+            pcall(Compat.startLocalScene, player, shell)
         end
     end
     return line, "answered"

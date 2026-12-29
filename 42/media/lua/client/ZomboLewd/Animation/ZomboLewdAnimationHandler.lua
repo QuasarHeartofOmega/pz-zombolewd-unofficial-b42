@@ -226,6 +226,16 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
             action.holdPos          = { x = originX + (offset.x or 0), y = originY + (offset.y or 0), z = originZ }
             action.scenePosition    = { x = originX, y = originY, z = originZ }
             action.sceneFacing      = (#actors > 1) and originDir or nil
+            -- u3: initial placement. Without a snap the pair starts up to the
+            -- walk residue apart and the 0.35 deadzone never corrects it.
+            if not (visualOther and idx > 1) then
+                if not (isClient() and actor:isZombie()) then
+                    actor:setX(action.holdPos.x)
+                    actor:setY(action.holdPos.y)
+                    actor:setZ(action.holdPos.z)
+                    if action.sceneFacing then actor:setDir(action.sceneFacing) end
+                end
+            end
             action.waitingStarted   = false
             action.callbacks        = callbacks
             action.otherActions     = #actors > 1 and queuedActions
@@ -248,8 +258,8 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
         end
 
         if act.character:isZombie() then
-            DebugLog.log(string.format("Queueing [%d] zombie action via setBumpType anim %s", i, act.animation))
-            act.character:setBumpType(act.animation)
+            -- u3: bump is armed by the partner's start() (same-tick barrier).
+            DebugLog.log(string.format("Queueing [%d] zombie action, bump deferred to partner start %s", i, act.animation))
         else
             DebugLog.log(string.format("Queueing [%d] player action via ISTimedActionQueue anim %s", i, act.animation))
             ISTimedActionQueue.add(act)
@@ -321,7 +331,8 @@ local function realignActor(character, holdPos, facing)
     if holdPos then
         local cx, cy, cz = character:getX(), character:getY(), character:getZ()
         local dz = math.abs(holdPos.z - cz)
-        local mode = ZLCompat.realignMode(cx, cy, holdPos.x, holdPos.y)
+        -- u3: tight deadzone during a scene; 0.35 let partners drift apart.
+        local mode = ZLCompat.realignMode(cx, cy, holdPos.x, holdPos.y, 0.05, 0.35)
         if mode == "snap" then
             character:setX(holdPos.x)
             character:setY(holdPos.y)
@@ -356,10 +367,14 @@ function ISAnimationAction:update()
             -- Re-assert the scene bump pose: AI state transitions (e.g. onground /
             -- getup after a necro reanimate) clear bumpType, which would leave the
             -- zombie/corpse in its idle pose while only the player animates.
-            -- u2: write only when the pose was actually cleared (was 2 writes/frame).
-            if other.character:getVariableBoolean("AnimInProgress")
-                    and other.character:getBumpType() ~= other.animation then
-                other.character:setBumpType(other.animation)
+            -- u3: a stalled bump keeps its string; key on BumpDone (completion
+            -- signal), not string equality, or the pose never re-arms.
+            if other.character:getVariableBoolean("AnimInProgress") then
+                local bumped = other.character:getVariableBoolean("BumpDone")
+                if other.character:getBumpType() ~= other.animation or bumped then
+                    other.character:setBumpType(other.animation)
+                    if bumped then other.character:setVariable("BumpDone", false) end
+                end
             end
         else              
             if other.character ~= self.character and not ISTimedActionQueue.hasAction(other) then
@@ -398,6 +413,9 @@ function ISAnimationAction:complete()
     -- u2: one-shot completion; partners drive each other via forceComplete/forceStop.
     if not ZLCompat.claim(self) then return end
     self.completed = true
+    if not self.character:isZombie() then
+        AnimationHandler.selfDisable(self.character, false)
+    end
     for _, other in ipairs(self.otherActions or {}) do
         if other.character ~= self.character then
             if other.character:isZombie() then
@@ -442,6 +460,9 @@ function ISAnimationAction:stop()
     DebugLog.log("[Zombolewd] /ISAnimationAction:stop/")    
     -- u2: one-shot. Never re-run the abort branch on an already finished scene.
     if not ZLCompat.claim(self) then return end
+    if not self.character:isZombie() then
+        AnimationHandler.selfDisable(self.character, false)
+    end
     for _, other in ipairs(self.otherActions or {}) do
         if other.character ~= self.character then
             DebugLog.log("fix stop for zombie 2nd char") 
@@ -504,6 +525,18 @@ function ISAnimationAction:start()
     self.action:setTime(self.maxTime)
     self:setActionAnim(self.animation)
     self:setOverrideHandModels(nil, nil)
+    -- u3: start barrier + collision suppression. The zombie bump used to be set
+    -- in Play() (instant) while the player started later via the queue -> lag.
+    -- Arm the partner bump in the SAME tick the player animation starts.
+    if not self.character:isZombie() then
+        AnimationHandler.selfDisable(self.character, true)
+        for _, other in ipairs(self.otherActions or {}) do
+            if other.character ~= self.character and other.character:isZombie() then
+                other.character:setBumpType(other.animation)
+                other.waitingStarted = true
+            end
+        end
+    end
 
     self.character:getModData().zomboLewdSexScene = true
     if self.character:isZombie() then

@@ -170,18 +170,6 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro)
     local opts = PZAPI.ModOptions:getOptions("ZomboLewdFramework")
     local targetZombie = zombie
 
-    if not necro then
-        -- Project A-Life owns the animation of its NPC shells and would overwrite our
-        -- sex bump every tick. Reserve the shell (drag lease) before Subdue applies
-        -- the bump, so it stays ours for the whole scene.
-        if Compat and type(Compat.hold) == "function" then Compat.hold(targetZombie) end
-
-        -- A zombie is only usable for sex once it is subdued (or at least lying).
-        if not targetZombie:getVariableBoolean("isSubdued") then
-            ZombieHandler.Subdue(targetZombie)
-        end
-    end
-
     local requesterFemale = player:isFemale()
     local targetFemale    = targetZombie:isFemale()
     local maleCount, femaleCount
@@ -221,6 +209,13 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro)
     local randomIndex       = ZombRand(1, #availableAnimations + 1)
     local selectedAnimation = availableAnimations[randomIndex]
     if not selectedAnimation then return false end
+    -- u3: lease/subdue only after ALL refusals (same leak class fixed in u2 menus).
+    if not necro then
+        if Compat and type(Compat.hold) == "function" then Compat.hold(targetZombie) end
+        if not targetZombie:getVariableBoolean("isSubdued") then
+            ZombieHandler.Subdue(targetZombie)
+        end
+    end
     local WornedItems       = {}
     local dressed = false
     local function dressOnce()
@@ -246,6 +241,8 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro)
         if type(tmd) == "table" then tmd.isSubdued = nil end
         pcall(targetZombie.setUseless, targetZombie, true)
         pcall(targetZombie.setFakeDead, targetZombie, false)
+        -- u3: tell the server BEFORE touching a server-owned body (MP vanish fix).
+        notifyScene("NecroStart", { id = targetZombie:getOnlineID() })
     end
 
     targetZombie:update()
@@ -287,6 +284,7 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro)
             else
                 pcall(zomb.setFakeDead, zomb, true)
             end
+            notifyScene("NecroEnd", { id = zomb:getOnlineID() })
             return
         end
         if Compat and type(Compat.endScene) == "function" then Compat.endScene(zomb) end
@@ -374,6 +372,9 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro)
             kind        = "zombie",
             targetId    = targetZombie:getOnlineID(),
             animationId = selectedAnimation.id,
+            durationMs  = selectedAnimation.actors and selectedAnimation.actors[1]
+                and selectedAnimation.actors[1].stages and selectedAnimation.actors[1].stages[1]
+                and selectedAnimation.actors[1].stages[1].duration or 30000,
             zombieAnim  = zombieAnim,
             x           = sq and sq:getX() or targetZombie:getX(),
             y           = sq and sq:getY() or targetZombie:getY(),

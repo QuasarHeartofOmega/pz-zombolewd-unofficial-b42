@@ -43,6 +43,18 @@ local function onZombieUpdate(zombie)
     -- поиск не делаем — иначе прохожие возле связанного "становились" связанными.
     local firstSight = not md.zomboLewdSeen
     if firstSight then md.zomboLewdSeen = true end
+    -- u3: on a dedicated server the client A-Life compat module does not exist,
+    -- so keepDown never runs. Refresh the lease here, throttled (~every 2 s),
+    -- so the A-Life watchdog does not stand subdued NPC shells up.
+    if md.isSubdued == true
+            and (md.ProjectALifeOwned == true or type(md.ProjectALifeUID) == "string") then
+        local zlNow = getTimestampMs()
+        if (md.ProjectALifeDragUntilMs or 0) < zlNow + 2000 then
+            md.ProjectALifeDragUntilMs = zlNow + 4000
+            md.ProjectALifeGroundRecoveryUntilMs = zlNow + 4000
+            md.ProjectALifeDownedUntilMs = zlNow + 4000
+        end
+    end
 
     if not zombie:getVariableBoolean("isSubdued") then
         pending[key] = nil

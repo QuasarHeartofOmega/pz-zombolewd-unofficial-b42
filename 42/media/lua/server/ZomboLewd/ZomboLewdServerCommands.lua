@@ -17,6 +17,8 @@ ServerCommands.Subdue = function(player, args)
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
 	if zombie and not zombie:isDead() then
 		ZombieHandler.ForceSubdue(zombie)
+		-- u3: the client copy never got isSubdued; rope was spent for nothing.
+		sendServerCommand(ZomboLewdConfig.CommandName, "Subdue", { id = args.id })
 	end
 end
 
@@ -25,6 +27,8 @@ ServerCommands.Release = function(player, args)
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
 	if zombie then
 		ZombieHandler.ForceRelease(zombie)
+		-- u3: clients never learned the result; mirror it to every client.
+		sendServerCommand(ZomboLewdConfig.CommandName, "Release", { id = args.id })
 	end
 end
 
@@ -195,6 +199,11 @@ ServerCommands.AskSex = function(player, args)
 	end
 
 	local t = pendingAsks[target:getOnlineID()] or {}
+	-- u3: sweep expired proposals so unanswered asks do not accumulate.
+	local nowMs = getTimestampMs()
+	for rid, e in pairs(t) do
+		if nowMs - e.at > 30000 then t[rid] = nil end
+	end
 	t[player:getOnlineID()] = { anim = args.animationId, at = getTimestampMs() }
 	pendingAsks[target:getOnlineID()] = t
 
@@ -223,6 +232,12 @@ ServerCommands.AcceptSex = function(player, args)
 	if not e or e.anim ~= args.animationId or getTimestampMs() - e.at > 30000 then return end
 	t[requester:getOnlineID()] = nil
 
+	-- u3: server-side proximity gate for player-player scenes (was client-only).
+	local sqA, sqB = requester:getSquare(), player:getSquare()
+	if not (sqA and sqB) then return end
+	if sqA:getZ() ~= sqB:getZ() then return end
+	if math.abs(sqA:getX() - sqB:getX()) > 3 or math.abs(sqA:getY() - sqB:getY()) > 3 then return end
+
 	Scene.startPlayers(requester, player, args.animationId)
 end
 
@@ -237,6 +252,59 @@ ServerCommands.DeclineSex = function(player, args)
 		requesterId = player:getOnlineID(),
 		reason      = "declined",
 	})
+end
+
+-- u3: the drain kill is server-authoritative in MP. Validates life, proximity,
+-- and a once-per-target marker; also drops the clothing snapshot of the dead.
+ServerCommands.Drain = function(player, args)
+	if not player or player:isDead() then return end
+	if not (args and args.id) then return end
+	local zombie = ZombieHandler.FindByOnlineId(args.id)
+	if not zombie or zombie:isDead() then return end
+	local md = zombie:getModData()
+	if md.zomboLewdDrained == true then return end
+	local sqA, sqB = player:getSquare(), zombie:getSquare()
+	if not (sqA and sqB) then return end
+	if sqA:getZ() ~= sqB:getZ() then return end
+	if math.abs(sqA:getX() - sqB:getX()) > 3 or math.abs(sqA:getY() - sqB:getY()) > 3 then return end
+	md.zomboLewdDrained = true
+	md.zomboLewdClothes = nil
+	pcall(zombie.setFakeDead, zombie, true)
+	pcall(zombie.Kill, zombie, player)
+	pcall(zombie.setVariable, zombie, "MustDie", false)
+end
+
+-- u3: necro lease. The client reanimates its local copy for visuals; the server
+-- must hold the body so its own sync/cull does not delete it mid-scene.
+ServerCommands.NecroStart = function(player, args)
+	if not player or player:isDead() then return end
+	if not (args and args.id) then return end
+	local zombie = ZombieHandler.FindByOnlineId(args.id)
+	if not zombie then return end
+	local sqA, sqB = player:getSquare(), zombie:getSquare()
+	if not (sqA and sqB) then return end
+	if sqA:getZ() ~= sqB:getZ() then return end
+	if math.abs(sqA:getX() - sqB:getX()) > 3 or math.abs(sqA:getY() - sqB:getY()) > 3 then return end
+	local okR, rz = pcall(zombie.reanimate, zombie)
+	if okR and rz then zombie = rz end
+	local md = zombie:getModData()
+	md.zomboLewdNecroLease = { by = player:getOnlineID(), untilMs = getTimestampMs() + 120000 }
+	pcall(zombie.setFakeDead, zombie, false)
+	pcall(zombie.setUseless, zombie, true)
+	pcall(zombie.setVariable, zombie, "ZomboLewdNecroScene", true)
+end
+
+ServerCommands.NecroEnd = function(player, args)
+	if not (args and args.id) then return end
+	local zombie = ZombieHandler.FindByOnlineId(args.id)
+	if not zombie then return end
+	local md = zombie:getModData()
+	md.zomboLewdNecroLease = nil
+	pcall(zombie.setVariable, zombie, "ZomboLewdNecroScene", false)
+	pcall(zombie.setFakeDead, zombie, true)
+	pcall(zombie.setUseless, zombie, true)
+	pcall(zombie.setAlwaysKnockedDown, zombie, true)
+	pcall(zombie.setKnockedDown, zombie, true)
 end
 
 return ServerCommands
