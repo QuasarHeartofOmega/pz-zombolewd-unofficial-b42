@@ -1,0 +1,501 @@
+---@diagnostic disable: unnecessary-if
+---@diagnostic disable: assign-type-mismatch
+-- Dependencies
+require "TimedActions/ISBaseTimedAction"
+require "TimedActions/ISTimedActionQueue"
+
+-- AnimationHandler: collects event modules and registered callbacks
+-- В 42.13 добавлен complete, куда переехала большая часть функций из perform
+local AnimationHandler = {
+    EventMarkerModules = {},
+    ActionEvents = {
+        Perform      = {},
+        Complete     = {},
+        WaitToStart  = {},
+        Start        = {},
+        Stop         = {},
+        Update       = {}
+    }
+}
+
+-- Aliases for global tables
+local ISBaseTimedAction    = ISBaseTimedAction
+local ISTimedActionQueue   = ISTimedActionQueue
+local luautils             = luautils
+local ignoredKeyframeNames = {}
+
+-- Derive our custom action
+local ISAnimationAction = ISBaseTimedAction:derive("ISZomboLewdAnimationAction")
+
+--------------------------------------------------------------------------------
+-- Global helper: temporarily disable player inputs (direction, aiming, movement)
+-- Change: attached to AnimationHandler instead of a stray global function.
+--------------------------------------------------------------------------------
+function AnimationHandler.selfDisable(player, disable)
+    DebugLog.log("[Zombolewd] /AnimationHandler.selfDisable/")
+    player:setIgnoreInputsForDirection(disable)
+    player:setAuthorizeMeleeAction(not disable)
+    player:setIgnoreAimingInput(disable)
+    player:setCanShout(not disable)
+    player:setBlockMovement(disable)
+end
+
+--------------------------------------------------------------------------------
+-- AssignPositions: deterministically hands each actor one position template of
+-- the animation. Scene participants and remote viewers must all run the exact
+-- same assignment so every actor ends up in the same slot on every screen.
+--------------------------------------------------------------------------------
+function AnimationHandler.AssignPositions(actors, animationData)
+    local available = {}
+    for _, posData in ipairs(animationData.actors or {}) do
+        table.insert(available, posData)
+    end
+
+    local assigned = {}
+    for _, actor in ipairs(actors) do
+        local gender = actor:isFemale() and "Female" or "Male"
+        local chosen
+
+        -- Prefer a slot matching the actor gender (Female never takes a Male slot)
+        for p = #available, 1, -1 do
+            local posInfo = available[p]
+            if not (gender == "Female" and posInfo.gender == "Male") then
+                chosen = table.remove(available, p)
+                break
+            end
+        end
+
+        -- Fallback: any leftover slot so an actor never stays without one
+        if not chosen and #available > 0 then
+            chosen = table.remove(available)
+        end
+
+        if chosen then
+            assigned[actor] = chosen
+        end
+    end
+    return assigned
+end
+
+--- Safe position template when the animation data is somehow empty.
+function AnimationHandler.FallbackPos(actor, animationData)
+    local first = animationData.actors and animationData.actors[1]
+    if first then return first end
+    return {
+        gender = actor:isFemale() and "Female" or "Male",
+        stages = { { perform = "Idle", duration = ZomboLewdConfig.DefaultSexDuration } },
+    }
+end
+
+--------------------------------------------------------------------------------
+-- PlayVisual: renderer-only playback used in multiplayer to mirror a scene on
+-- clients that do not control the actors. We only drive the bump/animation
+-- state, never positions nor timed actions (remote actor movement is
+-- server-authoritative and would be overwritten anyway).
+--------------------------------------------------------------------------------
+function AnimationHandler.PlayVisual(actors, animationData)
+    if not actors or #actors == 0 or not animationData then return false end
+    local assigned = AnimationHandler.AssignPositions(actors, animationData)
+    for _, actor in ipairs(actors) do
+        local posInfo = assigned[actor]
+        if actor and posInfo and actor.setBumpType and posInfo.stages[1].perform then
+            actor:setBumpType(posInfo.stages[1].perform)
+        end
+    end
+    return true
+end
+
+--------------------------------------------------------------------------------
+-- Play: orchestrates one scene across multiple actors.
+-- visualOther (optional): actors[2..] are remote players (they are rendered
+-- with a bump animation only — no walk, no timed action, no position writes).
+--------------------------------------------------------------------------------
+function AnimationHandler.Play(worldObjects, actors, animationData, disableCancel, disableWalk, callbacks, visualOther)
+    DebugLog.log("[Zombolewd] /AnimationHandler.Play/")
+
+    disableWalk   = disableWalk or false
+    disableCancel = disableCancel or false
+    visualOther   = visualOther or false
+
+    -- Must have at least one actor
+    if #actors < 1 then
+        DebugLog.log("Error: AnimationHandler.Play requires ≥1 actor")
+        return
+    end
+
+    -- First actor cannot be a zombie
+    if actors[1]:isZombie() then
+        DebugLog.log("Error: 1st actor cannot be a zombie")
+        return
+    end
+
+    -- If second actor is a zombie, skip the walk-to-phase
+    if actors[2] and actors[2]:isZombie() then
+        disableWalk = true
+        DebugLog.log("Actor 2 is zombie")
+    end
+
+    -- Remote partners are never walked/teleported: their position is server-authoritative
+    if visualOther and actors[2] then
+        disableWalk = true
+    end
+
+    -- Move non-primary actors into position
+    if not disableWalk then
+        for _, actor in ipairs(actors) do
+            if actor ~= actors[1] then
+                local success = luautils.walkAdj(actor, actors[1]:getSquare(), true)
+                if not success then return end
+            end
+        end
+    end
+
+    -- Stable scene coordinates: use the tile centers instead of the live
+    -- (moving/lerped) actor coordinates so the couple doesn't drift frame by frame.
+    local originSquare = actors[1]:getSquare() or actors[1]:getCell()
+    --local originX, originY, originZ = originSquare:getX() + 0.5, originSquare:getY() + 0.5, originSquare:getZ()
+    local originX, originY, originZ = originSquare:getX(), originSquare:getY(), originSquare:getZ()
+    local originDir = actors[1]:getDir()
+    local queuedActions = {}
+
+    -- Assign each actor to a valid position (deterministic across clients so
+    -- remote scenes show the same slot per actor everywhere)
+    local assigned = AnimationHandler.AssignPositions(actors, animationData)
+
+    -- Remote partners: render them with a bump animation, they never get a
+    -- timed action or any position write (server owns them)
+    if visualOther then
+        for i = 2, #actors do
+            local actor = actors[i]
+            local posInfo = assigned[actor]
+            if actor and posInfo and posInfo.stages[1].perform then
+                actor:setBumpType(posInfo.stages[1].perform)
+            end
+        end
+    end
+
+    for idx, actor in ipairs(actors) do
+        if visualOther and idx > 1 then
+            -- Remote actor: already rendered above, skip timed action creation
+        else
+            local assignedPos = assigned[actor] or AnimationHandler.FallbackPos(actor, animationData)
+
+            -- Per-anim fine tuning is optional; honored if present
+            local offset = assignedPos.offset or { x = 0, y = 0 }
+
+            -- Instantiate the timed action
+            local action = ISAnimationAction:new()
+            action.character        = actor
+            action.animation        = assignedPos.stages[1].perform
+            action.stopOnWalk       = false
+            action.stopOnRun        = true
+            action.ignoreHandsWounds= true
+            action.maxTime          = assignedPos.stages[1].duration or ZomboLewdConfig.DefaultSexDuration
+            action.ended            = false  
+            action.currentStage     = 1
+            action.originalPos      = { x = actor:getX(), y = actor:getY(), z = actor:getZ() }
+            action.originActor      = actors[1]
+            -- Every actor holds a fixed position relative to the scene origin.
+            -- This keeps the couple aligned and prevents the zombie from sliding
+            -- away when its server-side AI tries to move it.
+            action.holdPos          = { x = originX + (offset.x or 0), y = originY + (offset.y or 0), z = originZ }
+            action.scenePosition    = { x = originX, y = originY, z = originZ }
+            action.sceneFacing      = (#actors > 1) and originDir or nil
+            action.waitingStarted   = false
+            action.callbacks        = callbacks
+            action.otherActions     = #actors > 1 and queuedActions
+
+            if disableCancel then
+                action.stopOnRun  = false
+                action.stopOnAim  = false
+            end
+
+            --сохраняю название анимации в файл (чтобы меньше искать по логам)
+            -- Build 42 removed getModFileWriter; getFileWriter(filename, createIfNull, append)
+            local AnimfFile = getFileWriter("AnimLog.txt", true, true)
+            if AnimfFile then
+                AnimfFile:write(action.animation.."\n")
+                AnimfFile:close()
+            end
+
+            table.insert(queuedActions, action)
+        end
+    end
+    DebugLog.log("Activating actions...")
+    -- Activate all actions simultaneously
+    for i = 1, #queuedActions do
+        local act = queuedActions[i]
+        DebugLog.log(string.format("Activate action [%d]", i))
+        if disableWalk and not act.character:isZombie() then            
+            ISTimedActionQueue.clear(act.character)
+        end
+
+        if act.character:isZombie() then
+            DebugLog.log(string.format("Queueing [%d] zombie action via setBumpType anim %s", i, act.animation))
+            act.character:setBumpType(act.animation)
+        else
+            DebugLog.log(string.format("Queueing [%d] player action via ISTimedActionQueue anim %s", i, act.animation))
+            ISTimedActionQueue.add(act)
+        end
+    end
+
+    return queuedActions
+end
+
+--------------------------------------------------------------------------------
+-- ISAnimationAction overrides
+--------------------------------------------------------------------------------
+
+function ISAnimationAction:isValid()
+    return true  -- Always keep running
+end
+
+function ISAnimationAction:waitToStart()
+    DebugLog.log("[Zombolewd] /ISAnimationAction:waitToStart/")    
+    local continue = self.character:shouldBeTurning()
+    if self.character:isZombie() then
+        DebugLog.log("fix waitToStart for zombie 1st char")   
+        return false
+    end
+    if self.otherActions then
+        for _, other in ipairs(self.otherActions) do
+            if other.character ~= self.character then
+                self.character:faceThisObject(other.character)
+                if not other.waitingStarted or other.character:shouldBeTurning() then
+                    continue = true
+                    if other.character:isZombie() then
+                        DebugLog.log("fix waitToStart for zombie 2nd char")   
+                        other.character:getEmitter():stopAll()
+                        other.character:faceThisObject(self.character)
+                        return false    
+                    end
+                end                    
+            end
+        end
+    end
+
+    --штука ниже в этой и аналогичных функциях позволяет встраивать в неё сторонний код по аналогии с файлом ApplyBasicTraits.lua 
+    if self.callbacks and self.callbacks.WaitToStart then
+        self.callbacks.WaitToStart(self)
+    end
+    for _, cb in ipairs(AnimationHandler.ActionEvents.WaitToStart) do
+        cb(self)
+    end
+
+    return continue
+end
+
+
+-- Re-align an actor to its hold position only when it has drifted,
+-- instead of writing coordinates every frame. This reduces the fighting
+-- between the animation system and the server-side AI that used to make
+-- coordinates end up slightly wrong.
+local function realignActor(character, holdPos, facing)
+    -- holdPos как правило позиция исходного персонажа
+    if holdPos then
+        local cx, cy, cz = character:getX(), character:getY(), character:getZ()
+        local dx = holdPos.x - cx
+        local dy = holdPos.y - cy
+        local dz = math.abs(holdPos.z - cz)
+        --if math.abs(dx) > 0.35 or math.abs(dy) > 0.35 then
+        if math.abs(dx) > 0 or math.abs(dy) > 0 then
+            -- Big displacement: snap directly so the model does not wander off
+            if math.abs(dx) > 0.75 or math.abs(dy) > 0.75 then
+                character:setX(holdPos.x)
+                character:setY(holdPos.y)
+                -- Walk/lerp for small corrections so the character glides back
+            else
+                --character:setX(cx + dx * 0.4)
+                --character:setY(cy + dy * 0.4)
+                character:setX(holdPos.x)
+                character:setY(holdPos.y)
+            end
+        elseif dz > 0.05 then
+            character:setZ(holdPos.z)
+        end
+    end
+    if facing and character:getDir() ~= facing then
+        character:setDir(facing)
+    end
+end
+
+function ISAnimationAction:update()
+    --DebugLog.log("[Zombolewd] /ISAnimationAction:update/") --здесь и ниже отключено так как слишком часто спамит в логи   
+    realignActor(self.character, self.holdPos, self.sceneFacing)
+
+    if self.callbacks and self.callbacks.Update then
+        self.callbacks.Update(self)
+    end
+    for _, cb in ipairs(AnimationHandler.ActionEvents.Update) do
+        cb(self)
+    end
+
+    -- Abort if any companion action is missing
+    for _, other in ipairs(self.otherActions or {}) do   
+        if other.character:isZombie() then
+            --DebugLog.log("other character is Zombie. Setting facing and position")
+            realignActor(other.character, other.holdPos or other.scenePosition, other.sceneFacing)
+            -- Re-assert the scene bump pose: AI state transitions (e.g. onground /
+            -- getup after a necro reanimate) clear bumpType, which would leave the
+            -- zombie/corpse in its idle pose while only the player animates.
+            if other.character:getVariableBoolean("AnimInProgress") then
+                pcall(other.character.setBumpType, other.character, other.animation)
+            end
+        else              
+            if other.character ~= self.character and not ISTimedActionQueue.hasAction(other) then
+                self:forceStop()                
+            end
+        end    
+    end
+
+    if not self.character:getCharacterActions():contains(self.action) then
+        if not self.character:isZombie() then
+            self:forceStop()
+        end
+    end
+end
+
+function ISAnimationAction:perform()
+    self.character:getModData().zomboLewdSexScene = nil
+
+    if self.callbacks and self.callbacks.Perform then
+        self.callbacks.Perform(self)
+    end
+
+    for _, cb in ipairs(AnimationHandler.ActionEvents.Perform) do
+        cb(self)
+    end
+
+    if self.character:isZombie() then
+        self.character:setBumpType(self.animation)        
+    else
+        ISBaseTimedAction.perform(self)
+    end
+end
+
+function ISAnimationAction:complete()
+    DebugLog.log("[Zombolewd] /ISAnimationAction:complete/")
+    for _, other in ipairs(self.otherActions or {}) do
+        if other.character ~= self.character then
+            if other.character:isZombie() then
+                if other.character:getVariableBoolean("ZomboLewdNecroScene") then
+                    -- Corpse scene: cleanup() restores the corpse state itself.
+                elseif other.character:getModData().isSubdued then
+                    other.character:setBumpType("onback")
+                else
+                    other.character:knockDown(false)
+                end
+            else
+                other:forceComplete()
+            end
+        end
+    end
+
+    if self.originalPos then
+        self.character:setX(self.originalPos.x)
+        self.character:setY(self.originalPos.y)
+        self.character:setZ(self.originalPos.z)
+    end
+
+    if self.callbacks and self.callbacks.Complete then
+        self.callbacks.Complete(self)
+    end
+    for _, cb in ipairs(AnimationHandler.ActionEvents.Complete) do
+        cb(self)
+    end
+end
+
+function ISAnimationAction:stop()
+    DebugLog.log("[Zombolewd] /ISAnimationAction:stop/")    
+    for _, other in ipairs(self.otherActions or {}) do
+        if other.character ~= self.character then
+            DebugLog.log("fix stop for zombie 2nd char") 
+            if other.character:isZombie() then
+                -- other.character:setBumpDone() -- пишет ошибку
+                other.character:getEmitter():stopAll()
+                if other.character:getVariableBoolean("ZomboLewdNecroScene") then
+                    -- Corpse scene: cleanup() restores the corpse state itself.
+                elseif other.character:getVariableBoolean("MustDie") then    
+                    other.character:setFakeDead(true)
+                    other.character:Kill(self.character)
+                else
+                    if other.character:getVariableBoolean("isSubdued") then
+                        other.character:setBumpType("onback")
+                    else
+                        other.character:knockDown(false)
+                    end
+                end
+            else
+                other:forceStop()
+            end
+        end
+    end
+
+    self.character:getModData().zomboLewdSexScene = nil
+
+    if self.callbacks and self.callbacks.Stop then
+        self.callbacks.Stop(self)
+    end
+    for _, cb in ipairs(AnimationHandler.ActionEvents.Stop) do
+        cb(self)
+    end
+
+    if self.character:isZombie() then
+        DebugLog.log("fix stop for zombie 1st char") 
+        -- self.character:setBumpDone() (пишет ошибку)
+        self.character:getEmitter():stopAll()
+        if self.character:getModData().isSubdued then
+            self.character:setBumpType("onback")
+        else
+            self.character:knockDown(false)
+        end
+    else        
+        ISBaseTimedAction.stop(self)
+    end
+end
+
+
+function ISAnimationAction:start()
+    DebugLog.log("[Zombolewd] /ISAnimationAction:start/")
+    if self.callbacks and self.callbacks.Start then
+        self.callbacks.Start(self)
+    end
+    for _, cb in ipairs(AnimationHandler.ActionEvents.Start) do
+        cb(self)
+    end
+
+    self.action:setTime(self.maxTime)
+    self:setActionAnim(self.animation)
+    self:setOverrideHandModels(nil, nil)
+
+    self.character:getModData().zomboLewdSexScene = true
+    if self.character:isZombie() then
+        DebugLog.log("fix start for zombie")     
+        self.character:setBumpType(self.animation)
+        self.character:getModData().task.state = "WORKING"
+    end
+end
+
+function ISAnimationAction:animEvent(event, parameter)
+    DebugLog.log("[Zombolewd] /ISAnimationAction:animEvent/")
+    if not AnimationHandler.EventMarkerModules[event] and not ignoredKeyframeNames[event] then
+        AnimationHandler.EventMarkerModules[event] = 
+            require(string.format("ZomboLewd/Animation/Events/%s", event))
+    end
+
+    if AnimationHandler.EventMarkerModules[event] then
+        AnimationHandler.EventMarkerModules[event](self, parameter)
+    elseif not ignoredKeyframeNames[event] then
+        ignoredKeyframeNames[event] = true
+        DebugLog.log(string.format("ZomboLewd - Ignoring %s events from now on", event))
+    end
+end
+
+function ISAnimationAction:new()
+    DebugLog.log("[Zombolewd] /ISAnimationAction:new/")
+    local obj = {}
+    setmetatable(obj, self)
+    return obj
+end
+
+return AnimationHandler

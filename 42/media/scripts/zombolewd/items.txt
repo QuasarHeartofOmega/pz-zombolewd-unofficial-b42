@@ -1,0 +1,57 @@
+module Zombolewd {
+	item Penis1
+	{
+		DisplayCategory = Clothing,
+		ItemType = base:clothing,
+		Hidden = true,
+		Weight = 0,
+		BodyLocation = zombolewd:PenisLoc,
+        CanHaveHoles = false,
+        ClothingItem = PenisModel01,
+		Tags = zombolewd:penis,
+	}	
+	item Penis2
+	{
+		DisplayCategory = Clothing,
+		ItemType = base:clothing,
+		Hidden = true,
+		Weight = 0,
+		BodyLocation = zombolewd:PenisLoc,
+        CanHaveHoles = false,
+        ClothingItem = PenisModel02,
+		Tags = zombolewd:penis,
+	}	
+	item Penis3
+	{
+		DisplayCategory = Clothing,
+		ItemType = base:clothing,
+		Hidden = true,
+		Weight = 0,
+		BodyLocation = zombolewd:PenisLoc,
+        CanHaveHoles = false,
+        ClothingItem = PenisModel03,
+		Tags = zombolewd:penis,
+	}		
+	item Penis4
+	{
+		DisplayCategory = Clothing,
+		ItemType = base:clothing,
+		Hidden = true,
+		Weight = 0,
+		BodyLocation = zombolewd:PenisLoc,
+        CanHaveHoles = false,
+        ClothingItem = PenisModel04,
+		Tags = zombolewd:penis,
+	}
+	item Penis5
+	{
+		DisplayCategory = Clothing,
+		ItemType = base:clothing,
+		Hidden = true,
+		Weight = 0,
+		BodyLocation = zombolewd:PenisLoc,
+        CanHaveHoles = false,
+		ClothingItem = PenisModel05,
+		Tags = zombolewd:penis,
+	}			
+}

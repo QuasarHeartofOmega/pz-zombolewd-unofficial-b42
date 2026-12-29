@@ -1,0 +1,72 @@
+module ZombolewdRegistries 
+{
+    character_trait_definition zombolewd:Sexaddict
+    {
+    	IsProfessionTrait = false,
+        DisabledInMultiplayer = false,
+        CharacterTrait = zombolewd:Sexaddict,
+		Cost = -4,
+        UIName = UI_ZL_Trait_Sexaddict,
+        UIDescription = UI_ZL_Trait_Sexaddict_Description,
+    }
+    character_trait_definition zombolewd:Rapist
+    {
+    	IsProfessionTrait = false,
+        DisabledInMultiplayer = false,
+        CharacterTrait = zombolewd:Rapist,
+		Cost = 3,
+        UIName = UI_ZL_Trait_Rapist,
+        UIDescription = UI_ZL_Trait_Rapist_Description,
+        MutuallyExclusiveTraits = zombolewd:Peaceful,
+        XPBoosts = Sneak=1,
+    } 
+    character_trait_definition zombolewd:Necrophiliac
+    {
+    	IsProfessionTrait = false,
+        DisabledInMultiplayer = false,
+        CharacterTrait = zombolewd:Necrophiliac,
+		Cost = 3,
+        UIName = UI_ZL_Trait_Necrophiliac,
+        UIDescription = UI_ZL_Trait_Necrophiliac_Description,
+    }
+    character_trait_definition zombolewd:Misogynist
+    {
+    	IsProfessionTrait = false,
+        DisabledInMultiplayer = false,
+        CharacterTrait = zombolewd:Misogynist,
+		Cost = -3,
+        UIName = UI_ZL_Trait_Misogynist,
+        UIDescription = UI_ZL_Trait_Misogynist_Description,
+        MutuallyExclusiveTraits = zombolewd:Misandrist,
+    }
+    character_trait_definition zombolewd:Misandrist
+    {
+    	IsProfessionTrait = false,
+        DisabledInMultiplayer = false,
+        CharacterTrait = zombolewd:Misandrist,
+		Cost = -3,
+        UIName = UI_ZL_Trait_Misandrist,
+        UIDescription = UI_ZL_Trait_Misandrist_Description,
+        MutuallyExclusiveTraits = zombolewd:Misogynist,
+    }        
+    character_trait_definition zombolewd:Peaceful
+    {
+    	IsProfessionTrait = false,
+        DisabledInMultiplayer = false,
+        CharacterTrait = zombolewd:Peaceful,
+		Cost = -3,
+        UIName = UI_ZL_Trait_Peaceful,
+        UIDescription = UI_ZL_Trait_Peaceful_Description,
+        MutuallyExclusiveTraits = zombolewd:Rapist;zombolewd:Succuby,
+    }
+    character_trait_definition zombolewd:Succuby
+    {
+    	IsProfessionTrait = false,
+        DisabledInMultiplayer = false,
+        CharacterTrait = zombolewd:Succuby,
+		Cost = 4,
+        UIName = UI_ZL_Trait_Succuby,
+        UIDescription = UI_ZL_Trait_Succuby_Description,
+        MutuallyExclusiveTraits = zombolewd:Peaceful,
+    }    
+}

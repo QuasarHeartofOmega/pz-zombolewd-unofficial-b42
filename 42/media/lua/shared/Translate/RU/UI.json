@@ -1,0 +1,22 @@
+{
+	"UI_ZL_Trait_Sexaddict" : "!Озабоченный",
+	"UI_ZL_Trait_Sexaddict_Description" : "После секса снижается стресс и увеличивается счастье. Счастье снижается если нет секса.",
+
+	"UI_ZL_Trait_Rapist" : "!Насильник",
+	"UI_ZL_Trait_Rapist_Description" : "Вам нравится испытывать острые ощущения от победы над кем-то или чем-то. <br>- Начинаете игру с верёвкой в инвентаре<br>+1 умению красться",
+
+	"UI_ZL_Trait_Necrophiliac" : "!Некрофил",
+	"UI_ZL_Trait_Necrophiliac_Description" : "Их холодные тела ничуть вас не смущают.<br> Секс с зомби не травмирует вас",
+
+	"UI_ZL_Trait_Misogynist" : "!Женоненавистник",
+	"UI_ZL_Trait_Misogynist_Description" : "Ненавидит женщин. Секс с ними увеличивает стресс и уменьшает счастье.",
+
+	"UI_ZL_Trait_Misandrist" : "!Мужененавистник",
+	"UI_ZL_Trait_Misandrist_Description" : "Ненавидит мужчин. Секс с ними увеличивает стресс и уменьшает счастье.",
+
+	"UI_ZL_Trait_Peaceful" : "!Мирный",
+	"UI_ZL_Trait_Peaceful_Description" : "Не может никого связать или изнасиловать.",
+
+	"UI_ZL_Trait_Succuby" : "!Сексвампир",
+	"UI_ZL_Trait_Succuby_Description" : "Подобно суккубу или инкубу убивает свою жертву в процессе соития.<br> После секса цель умирает, а здоровье игрока восстанавливается."
+}

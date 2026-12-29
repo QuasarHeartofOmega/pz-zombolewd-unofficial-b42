@@ -1,0 +1,53 @@
+--- Commands received by the client from the server (module "ZomboLewd").
+-- They mirror idempotent zombie state changes, relay the sex scenes for other
+-- players to see, and carry the consent proposals for player-player sex.
+local ZombieHandler  = require("ZomboLewd/ZomboLewdZombieHandler")
+local ZLMultiplayer  = require("ZomboLewd/ZLMultiplayer")
+
+local ClientCommands = {}
+
+ClientCommands.Subdue = function(args)
+	if not (args and args.id) then return end
+	local zombie = ZombieHandler.FindByOnlineId(args.id)
+	if zombie then
+		ZombieHandler.ForceSubdue(zombie)
+	end
+end
+
+ClientCommands.Release = function(args)
+	if not (args and args.id) then return end
+	local zombie = ZombieHandler.FindByOnlineId(args.id)
+	if zombie then
+		ZombieHandler.ForceRelease(zombie)
+	end
+end
+
+ClientCommands.SceneStart = function(args)
+	ZLMultiplayer.onSceneStart(args)
+end
+
+--- Сервер просит этого клиента начать сцену с зомби/NPC (например, из диалога
+-- Project A-Life). Клиент сам крутит свою половину и уведомляет сервер.
+ClientCommands.StartSceneWith = function(args)
+	if not (args and args.id) then return end
+	local zombie = ZombieHandler.FindByOnlineId(args.id)
+	if not zombie or zombie:isDead() then return end
+	local Compat = ZomboLewdProjectAlife
+	if Compat and type(Compat.startLocalScene) == "function" then
+		Compat.startLocalScene(getPlayer(), zombie)
+	end
+end
+
+ClientCommands.SceneEnd = function(args)
+	ZLMultiplayer.onSceneEnd(args)
+end
+
+ClientCommands.SexAsk = function(args)
+	ZLMultiplayer.showSexAsk(args)
+end
+
+ClientCommands.SexDeclined = function(args)
+	ZLMultiplayer.onSexDeclined(args)
+end
+
+return ClientCommands

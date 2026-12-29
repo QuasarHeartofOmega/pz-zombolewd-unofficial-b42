@@ -1,0 +1,24 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<fileGuidTable>
+	<files>
+		<path>media/clothing/clothingItems/PenisModel01.xml</path>
+		<guid>4ee45d9a-64d2-4a38-893e-505c1f84eadc</guid>
+	</files>
+	<files>
+		<path>media/clothing/clothingItems/PenisModel02.xml</path>
+		<guid>033c57bb-7307-43e9-a716-3afe8f480949</guid>
+	</files>
+	<files>
+		<path>media/clothing/clothingItems/PenisModel03.xml</path>
+		<guid>929a494c-5efe-420e-8974-139f56c1324b</guid>
+	</files>	
+	<files>
+		<path>media/clothing/clothingItems/PenisModel04.xml</path>
+		<guid>c9d08b9b-2dc8-452f-a48b-6efa60a97543</guid>
+	</files>
+	<files>
+		<path>media/clothing/clothingItems/PenisModel05.xml</path>
+		<guid>64852dd4-e538-410f-b7c5-f71875a28ea5</guid>
+	</files>	
+</fileGuidTable>
+

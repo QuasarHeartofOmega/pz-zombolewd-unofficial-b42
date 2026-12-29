@@ -1,0 +1,33 @@
+{
+	"ContextMenu_Masturbate" : "Masturbate",
+	"ContextMenu_Masturbation_FingerPussy" : "Finger Pussy",
+	"ContextMenu_Masturbation_FingerAss" : "Finger Ass",
+	"ContextMenu_Masturbation_FingerBoth" : "Finger Both",
+	"ContextMenu_Masturbation_Yonchi_titstease" : "Tits tease",
+	"ContextMenu_Masturbation_StrokeCock" : "Stroke Cock",
+
+	"ContextMenu_AskForSex" : "Ask to have sex",
+
+	"ContextMenu_AskForSex_Oral" : "give a blowjob.",
+	"ContextMenu_AskForSex_Intercourse" : "have rough sex.",
+	"ContextMenu_AskForSex_Consent" : "have slow sex.",
+
+	"ContextMenu_Debug_Option" : "Debug - ZomboLewd",
+	"ContextMenu_Debug_Spawn_IsoZombie_Survivor" : "Spawn IsoZombie Survivor",
+	"ContextMenu_Debug_Spawn_IsoZombie_Survivor_Description" : "Spawns IsoZombie survivor next to cursor. Always the opposite gender of you.",
+	"ContextMenu_Debug_Spawn_IsoPlayer_Survivor" : "Spawn IsoPlayer Survivor",
+	"ContextMenu_Debug_Spawn_IsoPlayer_Survivor_Description" : "Spawns IsoPlayer survivor next to cursor. Always the opposite gender of you. Invisible due game bug.",
+	"ContextMenu_Debug_Spawn_IsoSurvivor" : "Spawn IsoSurvivor",
+	"ContextMenu_Debug_Spawn_IsoSurvivor_Description" : "Spawns IsoSurvivor next to cursor. Always the opposite gender of you. Maybe crush the game.",
+	"ContextMenu_Debug_Spawn_Zombie" : "Spawn Zombie",
+	"ContextMenu_Debug_Spawn_Zombie_Description" : "Spawns a zombie next to cursor. Always the opposite gender of you.",
+
+	"ContextMenu_Rape_zombie" : "Rape - Target",
+	"ContextMenu_Necro_corpse" : "Use corpse",
+	"ContextMenu_RestoreState" : "Restore corpses and zombies (-0.5 L water)",
+	"ContextMenu_CleanCum" : "Clean cum",
+	"ContextMenu_Subdue" : "Subdue - Target",
+	"ContextMenu_Release" : "Release - Target",
+	"ContextMenu_noSubdue" : "Zombie needs to be fall dawn and subdued, using a rope item.",
+	"ContextMenu_Subdue_noRope" : "Zombie needs to be subdued, using a rope item."
+}

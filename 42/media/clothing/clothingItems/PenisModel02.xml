@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<clothingItem>
+    <m_MaleModel>media\models_X\Skinned\PenisModel.glb</m_MaleModel>
+    <m_FemaleModel>media\models_X\Skinned\PenisModel.glb</m_FemaleModel>
+    <m_GUID>f33a3524-0421-4dd3-b57b-ea9fb5a1c94a</m_GUID>
+    <m_Static>false</m_Static>
+    <m_AllowRandomHue>false</m_AllowRandomHue>
+    <m_AllowRandomTint>false</m_AllowRandomTint>
+    <m_AttachBone></m_AttachBone>
+    <m_BaseTextures>Penis02</m_BaseTextures>
+    <textureChoices>invisible</textureChoices>
+    <textureChoices>Penis02</textureChoices>
+</clothingItem>

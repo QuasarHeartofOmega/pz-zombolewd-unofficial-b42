@@ -1,0 +1,209 @@
+---@diagnostic disable: unnecessary-if
+--[[
+  Overview of ActionEvents hooks for animation sequences:
+    • Perform      – after animation completes successfully
+    • Start        – when animation begins
+    • Stop         – if animation is cancelled
+    • Update       – each frame while animation runs
+    • WaitToStart  – while animation is pending start
+]]
+
+-- Guard against double registration: this file may be auto-loaded by the game and
+-- also required explicitly from client/ModOptionsZomboLewd.lua.
+if _G.ZomboLewdApplyBasicTraitsLoaded then return end
+_G.ZomboLewdApplyBasicTraitsLoaded = true
+
+local ZomboLewd = require("ZomboLewd/ZomboLewd")
+---@type table
+local ActionEvents = ZomboLewd.AnimationHandler.ActionEvents
+
+-- Options have to be read at call time: this file can be loaded before
+-- ModOptionsZomboLewd.lua registers them, and getOptions() may be nil then.
+local function getOptions()
+    if type(PZAPI) ~= "table" or type(PZAPI.ModOptions) ~= "table" then return nil end
+    local ok, opts = pcall(PZAPI.ModOptions.getOptions, PZAPI.ModOptions, "ZomboLewdFramework")
+    if not ok then return nil end
+    return opts
+end
+
+local function optionEnabled(name)
+    local opts = getOptions()
+    if opts == nil or type(opts.getOption) ~= "function" then return false end
+    local ok, option = pcall(opts.getOption, opts, name)
+    if not ok or option == nil or type(option.getValue) ~= "function" then return false end
+    return option:getValue() == true
+end
+
+--- Read a numeric option (slider) with a fallback default.
+local function optionNumber(name, default)
+    local opts = getOptions()
+    if opts == nil or type(opts.getOption) ~= "function" then return default end
+    local ok, option = pcall(opts.getOption, opts, name)
+    if not ok or option == nil or type(option.getValue) ~= "function" then return default end
+    local value = tonumber(option:getValue())
+    if value == nil then return default end
+    return value
+end
+
+-- Adjusts stress, unhappiness, boredom etc during ongoing animations
+table.insert(ActionEvents.Update, function(action)
+	local character = action.character
+	if not action.character:isZombie() then 		
+		local otherAction = action.otherAction
+		local stats = character:getStats()
+		local bodyDamage = character:getBodyDamage()
+		local unhappiness = stats:get(CharacterStat.UNHAPPINESS)
+		local stress = stats:get(CharacterStat.STRESS)
+		local panic = stats:get(CharacterStat.PANIC)
+		local boredom = stats:get(CharacterStat.BOREDOM)
+		local wetness = stats:get(CharacterStat.WETNESS)
+
+		--- Gender hating logic
+		if action.otherActions then
+			for _, otherAction in ipairs(action.otherActions) do
+				local otherCharacter = otherAction.character
+
+				if character:hasTrait(ZombolewdRegistries.Misogynist) then
+					if otherCharacter:isFemale() then
+						stress = stress +0.002
+						unhappiness = unhappiness + 0.005
+					end
+				end
+
+				if character:hasTrait(ZombolewdRegistries.Misandrist) then
+					if not otherCharacter:isFemale() then
+						stress = stress +0.002
+						unhappiness = unhappiness + 0.005
+					end
+				end
+			end
+		end
+
+		if character:hasTrait(ZombolewdRegistries.Sexaddict) then
+			stress = stress -0.002
+			unhappiness = unhappiness - 0.005
+		end
+		if optionEnabled("box_SFitness") then
+			--DebugLog.log("[Zombolewd] Improve Fitness (+0.05) and Strength(+0.02)")
+			character:getXp():AddXP(Perks.Fitness, 0.05)
+			character:getXp():AddXP(Perks.Strength, 0.02)
+		end
+		--- Decrease stress/panic/unhappiness (configurable in ModOptionsZomboLewd.lua)
+		stress = stress - optionNumber("slider_StressDecrease", 0.002)
+		panic = panic - optionNumber("slider_PanicDecrease", 0.005)
+		unhappiness = unhappiness - optionNumber("slider_UnhappinessDecrease", 2)
+		--- Decrease boredom
+		boredom = boredom - 0.002
+		--- Increase wetness
+		if wetness < 40 then
+			wetness = wetness + 0.1
+		end	
+		stats:set(CharacterStat.UNHAPPINESS, unhappiness)
+		stats:set(CharacterStat.STRESS,stress)
+		stats:set(CharacterStat.PANIC,panic)
+		stats:set(CharacterStat.BOREDOM,boredom)
+		stats:set(CharacterStat.WETNESS,wetness)
+	end
+end)
+
+table.insert(ActionEvents.Perform, function(action)
+	DebugLog.log("[Zombolewd] /ApplyBasicTraits.lua/ perform")
+	local character = action.character
+	local otherAction = action.otherAction
+	if not character:isZombie() then 
+		local stats = character:getStats()	
+		local bodyDamage = character:getBodyDamage()
+		local unhappiness = stats:get(CharacterStat.UNHAPPINESS)
+		local stress = stats:get(CharacterStat.STRESS)
+		local panic = stats:get(CharacterStat.PANIC)		
+		if action.otherActions then
+			for _, otherAction in ipairs(action.otherActions) do
+				local otherCharacter = otherAction.character
+				if otherCharacter:isZombie() then
+					if action.character:hasTrait(ZombolewdRegistries.Necrophiliac) then
+						DebugLog.log("[Zombolewd] Apply Necrophiliac trait")
+						unhappiness = unhappiness - optionNumber("slider_UnhappinessDecrease", 2)*3
+						stress = stress - optionNumber("slider_StressDecrease", 0.002)*3
+						panic = panic - optionNumber("slider_PanicDecrease", 0.005)*3
+					end
+					if optionEnabled("box_SCureZ") then
+						DebugLog.log("[Zombolewd] Try to cure zombification")  
+						DebugLog.log(string.format("ZOMBIE_INFECTION level: %s", tostring(stats:get(CharacterStat.ZOMBIE_INFECTION))))   
+						DebugLog.log(string.format("ZOMBIE_FEVER level: %s", tostring(stats:get(CharacterStat.ZOMBIE_FEVER))))
+						-- In B42 the zombie infection lives on the BodyPart objects and
+						-- BodyDamage.Update() re-derives `infected` from them every tick.
+						-- Clearing only BodyDamage.setInfected() is undone immediately, so
+						-- clear every part too before zeroing the stat.
+						if bodyDamage then
+							local parts = nil
+							if type(bodyDamage.getBodyParts) == "function" then
+								local ok, list = pcall(bodyDamage.getBodyParts, bodyDamage)
+								if ok then parts = list end
+							end
+							local cleared = 0
+							if parts ~= nil and type(parts.size) == "function" then
+								for i = 0, parts:size() - 1 do
+									local part = parts:get(i)
+									if part ~= nil then
+										if type(part.SetInfected) == "function" then
+											pcall(part.SetInfected, part, false)
+											cleared = cleared + 1
+										end
+										if type(part.SetFakeInfected) == "function" then
+											pcall(part.SetFakeInfected, part, false)
+										end
+										if type(part.DisableFakeInfection) == "function" then
+											pcall(part.DisableFakeInfection, part)
+										end
+									end
+								end
+							end
+							DebugLog.log(string.format("Cleared zombie infection on %d body part(s)", cleared))
+							if type(bodyDamage.setInfected) == "function" then
+								pcall(bodyDamage.setInfected, bodyDamage, false)
+							end
+							if type(bodyDamage.setIsFakeInfected) == "function" then
+								pcall(bodyDamage.setIsFakeInfected, bodyDamage, false)
+							end
+							if type(bodyDamage.setReduceFakeInfection) == "function" then
+								pcall(bodyDamage.setReduceFakeInfection, bodyDamage, false)
+							end
+						end
+						stats:reset(CharacterStat.ZOMBIE_INFECTION)
+						DebugLog.log(string.format("ZOMBIE_INFECTION new level: %s", tostring(stats:get(CharacterStat.ZOMBIE_INFECTION))))
+					end
+				end
+				if action.character:hasTrait(ZombolewdRegistries.Succuby) then	
+					DebugLog.log("[Zombolewd] Apply Succuby trait")		
+					otherCharacter:setVariable("MustDie", true)	
+					bodyDamage:RestoreToFullHealth()
+				end
+			end
+		end
+		stats:set(CharacterStat.UNHAPPINESS, unhappiness)
+		stats:set(CharacterStat.STRESS,stress)
+		stats:set(CharacterStat.PANIC,panic)
+	end
+end)
+---@cast ActionEvents -?
+
+
+-- Incremental unhappiness when idle for sex addicts
+local function _onPlayerUpdate(character)
+	if not character:isZombie() then 
+		local stats = character:getStats()
+		local unhappiness = stats:get(CharacterStat.UNHAPPINESS)
+
+		if not character:getModData().zomboLewdSexScene then
+			if character:hasTrait(ZombolewdRegistries.Sexaddict) then
+				unhappiness = unhappiness + 0.0002
+				stats:set(CharacterStat.UNHAPPINESS, unhappiness)
+			end			
+		end		
+	end	
+end
+
+--- Hook up event listeners
+Events.OnPlayerUpdate.Add(_onPlayerUpdate) 
+
+DebugLog.log("[Zombolewd] /ApplyBasicTraits.lua/ registered")

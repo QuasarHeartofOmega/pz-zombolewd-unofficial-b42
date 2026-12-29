@@ -1,0 +1,227 @@
+---@diagnostic disable: unnecessary-if
+---@diagnostic disable: assign-type-mismatch
+--- Server commands received from clients (module "ZomboLewd").
+-- All zombie-affecting gameplay state changes must run here so they are
+-- authoritative in multiplayer. The sex-scene relay and the consent-based
+-- player-player flow also live here.
+local ZombieHandler = require("ZomboLewd/ZomboLewdZombieHandler")
+local Scene         = require("ZomboLewd/Scenes/ZomboLewdServerScene")
+
+local ServerCommands = {}
+
+ServerCommands.Subdue = function(player, args)
+	if not (args and args.id) then return end
+	local zombie = ZombieHandler.FindByOnlineId(args.id)
+	if zombie and not zombie:isDead() then
+		ZombieHandler.ForceSubdue(zombie)
+	end
+end
+
+ServerCommands.Release = function(player, args)
+	if not (args and args.id) then return end
+	local zombie = ZombieHandler.FindByOnlineId(args.id)
+	if zombie then
+		ZombieHandler.ForceRelease(zombie)
+	end
+end
+
+--- Клиент после анимации просит сервер обновить метку связанного зомби
+-- (сохранённый квадрат/внешность). Позицию берём серверную — она авторитетна.
+ServerCommands.UpdateSubdued = function(player, args)
+	if not (args and args.id) then return end
+	local zombie = ZombieHandler.FindByOnlineId(args.id)
+	if zombie and not zombie:isDead() then
+		ZombieHandler.UpdateSubdued(zombie)
+	end
+end
+
+--- Lifecycle of a sex scene (zombie or player-player). The server becomes the
+-- authority and mirrors the animation to everyone else.
+ServerCommands.SceneStart = function(player, args)
+	if not player or player:isDead() then return end
+	if not (args and args.animationId) then return end
+
+	if (args.kind or "") == "player" then
+		return
+	end
+	Scene.startZombie(player, args)
+end
+
+--- Восстановить состояние зомби (Client → Server). Связанный (isSubdued) зомби
+-- остаётся связанным — снимаются только раны/кровь/флаги смерти и анимации;
+-- несвязанный сбрасывается в обычное состояние (release/fake-dead/useless).
+ServerCommands.RestoreState = function(player, args)
+	if not player or player:isDead() then return end
+	if not (args and args.id) then return end
+	local zombie = ZombieHandler.FindByOnlineId(args.id)
+	if zombie == nil or zombie:isDead() then return end
+
+	local md = type(zombie.getModData) == "function" and zombie:getModData() or nil
+	local tied = false
+	if type(zombie.getVariableBoolean) == "function" then
+		local ok, v = pcall(zombie.getVariableBoolean, zombie, "isSubdued")
+		tied = ok and v or false
+	end
+	if not tied and type(md) == "table" and md.isSubdued == true then tied = true end
+
+	local okC, CorpseRepair = pcall(require, "ZomboLewd/ZomboLewdCorpseRepair")
+	local function repairDamage(z)
+		if okC and CorpseRepair then
+			if type(CorpseRepair.repair) == "function" then
+				pcall(CorpseRepair.repair, z)
+			elseif type(CorpseRepair.repairZombie) == "function" then
+				pcall(CorpseRepair.repairZombie, z)
+			end
+		end
+		if type(z.resetModelNextFrame) == "function" then pcall(z.resetModelNextFrame, z) end
+	end
+
+	if tied then
+		pcall(function()
+			zombie:setVariable("MustDie", false)
+			zombie:setVariable("AnimInProgress", false)
+		end)
+		if type(zombie.setForceFakeDead) == "function" then pcall(zombie.setForceFakeDead, zombie, false) end
+		if type(zombie.setFakeDead) == "function" then pcall(zombie.setFakeDead, zombie, false) end
+		if type(zombie.setUseless) == "function" then pcall(zombie.setUseless, zombie, true) end
+		if type(zombie.setAlwaysKnockedDown) == "function" then pcall(zombie.setAlwaysKnockedDown, zombie, true) end
+		if type(zombie.setKnockedDown) == "function" then pcall(zombie.setKnockedDown, zombie, true) end
+		if type(zombie.setBumpType) == "function" then pcall(zombie.setBumpType, zombie, "onback") end
+		local Compat = _G.ZomboLewdProjectAlife
+		if Compat and type(Compat.keepDown) == "function" then pcall(Compat.keepDown, zombie) end
+		if type(ZombieHandler.ZlPutRope) == "function" then pcall(ZombieHandler.ZlPutRope, zombie) end
+		pcall(function()
+			zombie:getEmitter():stopAll()
+			if type(zombie.getPathFindBehavior2) == "function" and zombie:getPathFindBehavior2() then
+				zombie:getPathFindBehavior2():cancel()
+			end
+			if type(zombie.setPath2) == "function" then zombie:setPath2(nil) end
+		end)
+		repairDamage(zombie)
+		return
+	end
+
+	ZombieHandler.ForceRelease(zombie)
+	pcall(function()
+		zombie:setVariable("MustDie", false)
+		zombie:setVariable("AnimInProgress", false)
+		zombie:setVariable("isSubdued", false)
+	end)
+	if type(md) == "table" then
+		md.isSubdued = nil
+		md.zomboLewdSubdueAt = nil
+	end
+	if type(zombie.setForceFakeDead) == "function" then pcall(zombie.setForceFakeDead, zombie, false) end
+	if type(zombie.setFakeDead) == "function" then pcall(zombie.setFakeDead, zombie, false) end
+	if type(zombie.setUseless) == "function" then pcall(zombie.setUseless, zombie, false) end
+	if type(zombie.setAlwaysKnockedDown) == "function" then pcall(zombie.setAlwaysKnockedDown, zombie, false) end
+	if type(zombie.knockDown) == "function" then pcall(zombie.knockDown, zombie, false) end
+	pcall(function() zombie:getEmitter():stopAll() end)
+	local okCloth, ClothHandler = pcall(require, "ZomboLewd/ZomboLewdClothHandler")
+	if okCloth and ClothHandler and ClothHandler.DressUpZombie then
+		pcall(ClothHandler.DressUpZombie, zombie)
+	end
+	local Compat = _G.ZomboLewdProjectAlife
+	if Compat and type(Compat.release) == "function" then pcall(Compat.release, zombie) end
+	repairDamage(zombie)
+end
+
+--- Восстановить труп (Client → Server): убрать повреждения с IsoDeadBody на
+-- клетке, оставив его трупом (без реанимации).
+ServerCommands.RestoreCorpse = function(player, args)
+	if not player or player:isDead() then return end
+	if not (args and args.x ~= nil and args.y ~= nil and args.z ~= nil) then return end
+	local sq = getCell():getGridSquare(args.x, args.y, args.z)
+	if not sq then return end
+	local okC, CorpseRepair = pcall(require, "ZomboLewd/ZomboLewdCorpseRepair")
+	local function isDeadBody(o)
+		return o and instanceof(o, "IsoDeadBody")
+			and not (type(o.isAnimal) == "function" and o:isAnimal())
+	end
+	local function tryRestore(o)
+		if isDeadBody(o) then
+			if okC and CorpseRepair and CorpseRepair.repair then
+				pcall(CorpseRepair.repair, o)
+			end
+			return true
+		end
+		return false
+	end
+	if tryRestore(sq:getDeadBody()) then return end
+	local deadList = sq:getDeadBodys()
+	if deadList then
+		for i = 0, deadList:size() - 1 do
+			if tryRestore(deadList:get(i)) then return end
+		end
+	end
+	local static = sq:getStaticMovingObjects()
+	if static then
+		for i = 0, static:size() - 1 do
+			if tryRestore(static:get(i)) then return end
+		end
+	end
+end
+
+ServerCommands.SceneEnd = function(player, args)
+	if (args and args.kind or "") == "player" then
+		-- чтобы зрители сбросили зеркальное зеркало участников
+		Scene.endPlayers(args)
+		return
+	end
+	Scene.stopZombie(args)
+end
+
+--- A player proposes sex to another player. The proposal is forwarded ONLY to
+-- the target client, which may then accept or decline.
+ServerCommands.AskSex = function(player, args)
+	if not player or player:isDead() then return end
+	if not (args and args.targetId and args.animationId) then return end
+
+	local target = Scene.findPlayerByOnlineId(args.targetId)
+	if not target or target == player then return end
+
+	-- лёгкая проверка дистанции: предлгать можно только "рядом"
+	local sqA = player:getSquare()
+	local sqB = target:getSquare()
+	if sqA and sqB then
+		local dist = math.abs(sqA:getX() - sqB:getX()) + math.abs(sqA:getY() - sqB:getY())
+		if dist > 12 then
+			sendServerCommand(player, ZomboLewdConfig.CommandName, "SexDeclined", { reason = "out_of_range" })
+			return
+		end
+	end
+
+	sendServerCommand(target, ZomboLewdConfig.CommandName, "SexAsk", {
+		requesterId   = player:getOnlineID(),
+		requesterName = player:getUsername(),
+		animationId   = args.animationId,
+		positionKey   = args.positionKey,
+		x             = sqA and sqA:getX() or 0,
+		y             = sqA and sqA:getY() or 0,
+		z             = sqA and sqA:getZ() or 0,
+	})
+end
+
+--- The target accepts: start the consensual scene on every client.
+ServerCommands.AcceptSex = function(player, args)
+	if not player or player:isDead() then return end
+	if not (args and args.requesterId and args.animationId) then return end
+
+	local requester = Scene.findPlayerByOnlineId(args.requesterId)
+	if not requester then return end
+
+	Scene.startPlayers(requester, player, args.animationId)
+end
+
+--- The target declines: inform the requester.
+ServerCommands.DeclineSex = function(player, args)
+	if not (args and args.requesterId) then return end
+	local requester = Scene.findPlayerByOnlineId(args.requesterId)
+	if not requester then return end
+	sendServerCommand(requester, ZomboLewdConfig.CommandName, "SexDeclined", {
+		requesterId = player:getOnlineID(),
+		reason      = "declined",
+	})
+end
+
+return ServerCommands
