@@ -41,6 +41,20 @@ end
 local function offerSexHandler(def, record, shell, player)
     if shell == nil or player == nil or isDeadShell(shell) then return nil end
 
+    -- u4: authoritative consent gate (server). hostile -> silent; careful -> refusal line.
+    local Talk = ProjectALife.Talk
+    local stance = nil
+    if type(Talk) == "table" and type(Talk.stance) == "function" and type(record) == "table" then
+        local okS, s = pcall(Talk.stance, record, player)
+        if okS then stance = s end
+    end
+    if stance == "hostile" then return nil end
+    if stance == "careful" then
+        local refuse = getText("IGUI_Phrase_npc_careful_sex") or "Not now, sorry."
+        ProjectALife.Speech.say(shell, refuse, { face = player })
+        return refuse, "answered"
+    end
+
     -- Male/male is refused with the same-sex line (F/F is allowed, slow sex only).
     if type(player.isFemale) == "function" and type(shell.isFemale) == "function"
             and not player:isFemale() and not shell:isFemale() then
@@ -69,6 +83,12 @@ end
 local function offerSexGate(ctx, def)
     if type(ctx) ~= "table" or ctx.shell == nil or ctx.player == nil then return false, "none" end
     if isDeadShell(ctx.shell) then return false, "dead" end
+    -- u4: hostile factions never see the row (mirror of the client gate).
+    local talk = type(ProjectALife) == "table" and ProjectALife.Talk or nil
+    if type(talk) == "table" and type(talk.stance) == "function" and type(ctx.record) == "table" then
+        local okS, stance = pcall(talk.stance, ctx.record, ctx.player)
+        if okS and stance == "hostile" then return false, "stance" end
+    end
     return true
 end
 
@@ -100,6 +120,7 @@ local function register()
             impact   = impact,
             tab      = "Personal",
             priority = 40,
+            stances  = { friendly = true, neutral = true, careful = true },
             gate     = offerSexGate,
             handler  = offerSexHandler,
         })

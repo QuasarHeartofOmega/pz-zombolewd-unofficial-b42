@@ -12,10 +12,47 @@ local ServerCommands = {}
 -- u2: [targetOnlineId][requesterOnlineId] = { anim, at }
 local pendingAsks = {}
 
+-- u4: living A-Life shell check. Corpse states (CorpseOf / isDead / fake-dead /
+-- grapple) are NOT living: those bodies belong to the necro paths.
+local function livingAlifeShell(zombie)
+	if zombie == nil or type(zombie.getModData) ~= "function" then return false end
+	local ok, md = pcall(zombie.getModData, zombie)
+	if not ok or type(md) ~= "table" then return false end
+	if md.ProjectALifeOwned ~= true and md.ProjectALifeUID == nil then return false end
+	if md.ProjectALifeCorpseOf ~= nil then return false end
+	if type(zombie.isDead) == "function" then
+		local okDead, dead = pcall(zombie.isDead, zombie)
+		if okDead and dead == true then return false end
+	end
+	if type(zombie.isFakeDead) == "function" then
+		local okFake, fake = pcall(zombie.isFakeDead, zombie)
+		if okFake and fake == true then return false end
+	end
+	if type(zombie.isReanimatedForGrappleOnly) == "function" then
+		local okG, grapple = pcall(zombie.isReanimatedForGrappleOnly, zombie)
+		if okG and grapple == true then return false end
+	end
+	return true
+end
+
+-- u4: forcing a scene / tying a living A-Life shell escalates reputation
+-- server-side (Reputation.onPlayerProvoked: careful -> hostile 24h, others hostile).
+local function escalateProvoked(player, zombie)
+	if not livingAlifeShell(zombie) then return end
+	local root = _G.ProjectALife
+	local reputation = type(root) == "table" and root.Reputation or nil
+	if type(reputation) == "table" and type(reputation.onPlayerProvoked) == "function" then
+		pcall(reputation.onPlayerProvoked, player, zombie)
+	end
+end
+
 ServerCommands.Subdue = function(player, args)
 	if not (args and args.id) then return end
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
 	if zombie and not zombie:isDead() then
+		-- u4: subdue is the forced-scene / tie path: a living A-Life shell is a
+		-- provoked NPC (Reputation.onPlayerProvoked), not a stray zombie.
+		escalateProvoked(player, zombie)
 		ZombieHandler.ForceSubdue(zombie)
 		-- u3: the client copy never got isSubdued; rope was spent for nothing.
 		sendServerCommand(ZomboLewdConfig.CommandName, "Subdue", { id = args.id })
@@ -50,6 +87,12 @@ ServerCommands.SceneStart = function(player, args)
 
 	if (args.kind or "") == "player" then
 		return
+	end
+	-- u4: server-side scene start with a living A-Life shell (the server half
+	-- of the StartSceneWith flow) escalates reputation like Subdue does.
+	local sceneZombie = ZombieHandler.FindByOnlineId(args.targetId)
+	if sceneZombie ~= nil and not sceneZombie:isDead() then
+		escalateProvoked(player, sceneZombie)
 	end
 	Scene.startZombie(player, args)
 end
@@ -261,6 +304,10 @@ ServerCommands.Drain = function(player, args)
 	if not (args and args.id) then return end
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
 	if not zombie or zombie:isDead() then return end
+	-- u4: MP drain must never damage/kill a living A-Life shell: with
+	-- serverHealthScale=0.06 (~3 HP) a single kill command drops the shell
+	-- for every client. The kill belongs to A-Life, not to ZomboLewd.
+	if livingAlifeShell(zombie) then return end
 	local md = zombie:getModData()
 	if md.zomboLewdDrained == true then return end
 	local sqA, sqB = player:getSquare(), zombie:getSquare()

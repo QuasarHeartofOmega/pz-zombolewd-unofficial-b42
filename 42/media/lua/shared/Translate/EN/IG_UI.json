@@ -23,6 +23,7 @@
 	"IGUI_Phrase_sex_declined" : "Your sex request was declined",
 	"IGUI_Phrase_npc_accept_sex" : "Alright. Come here...",
 	"IGUI_Phrase_npc_same_sex" : "Not that way inclined, sorry.",
+	"IGUI_Phrase_npc_careful_sex": "Not now, sorry.",
 	"IGUI_Zl_Stats_Part" : "Zombolewd stat effects",
 	"IGUI_StressDecrease" : "Stress decrease per tick",
 	"IGUI_StressDecrease_TT" : "How much stress is reduced every animation tick during sex",

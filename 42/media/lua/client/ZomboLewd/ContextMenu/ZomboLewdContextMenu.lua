@@ -3,6 +3,7 @@
 local ISContextMenu            = require("ISUI/ISContextMenu")
 local ISToolTip                = require("ISUI/ISToolTip")
 local ISWorldObjectContextMenu = require("ISUI/ISWorldObjectContextMenu")
+local ZLCompat                 = require("ZomboLewd/ZLCompat")
 
 local ContextMenu = {}
 
@@ -89,23 +90,29 @@ local function expandWithNeighbours(squares)
   return result
 end
 
---- Find a zombie who stands (or lies) on the given square.
-local function zombieOnSquare(square)
-  if not square then return nil end
+--- Collect every living zombie that stands (or lies) on the given square.
+-- u4: the old helper returned the FIRST zombie it met, which is arbitrary when
+-- several share a square; callers rank the candidates by distance instead.
+local function zombiesOnSquare(square)
+  local result = {}
+  if not square then return result end
+  local function add(z)
+    if z ~= nil and instanceof(z, "IsoZombie") and not isDeadOrCorpse(z) then
+      table.insert(result, z)
+    end
+  end
   local z = square:getZombie()
-  if z and not isDeadOrCorpse(z) then return z end
+  if z then add(z) end
 
   -- Fall back to the moving objects list (players + zombies are IsoMovingObjects)
   local mobiles = square:getMovingObjects()
   if mobiles then
     for i = 0, mobiles:size() - 1 do
       local o = mobiles:get(i)
-      if instanceof(o, "IsoZombie") and not isDeadOrCorpse(o) then
-        return o
-      end
+      if instanceof(o, "IsoZombie") then add(o) end
     end
   end
-  return nil
+  return result
 end
 
 --- Find a remote (non-local) player standing on the given square.
@@ -130,6 +137,43 @@ end
 local function squareDist(a, b)
   if not a or not b then return 99999 end
   return math.abs(a:getX() - b:getX()) + math.abs(a:getY() - b:getY())
+end
+
+--- World coordinates (tile-space, float) of the mouse cursor, or nil when the
+-- conversion is unavailable on this build. Used as the click point for the
+-- nearest-zombie pick.
+local function clickWorldPoint(z)
+  if type(getMouseX) ~= "function" or type(getMouseY) ~= "function" then return nil end
+  local conversion = ISCoordConversion
+  if conversion == nil then
+    local okReq, mod = pcall(require, "ISUI/ISCoordConversion")
+    if okReq then conversion = mod end
+  end
+  if type(conversion) ~= "table" or type(conversion.ToWorld) ~= "function" then return nil end
+  local ok, wx, wy = pcall(conversion.ToWorld, getMouseX(), getMouseY(), z or 0)
+  if ok and type(wx) == "number" and type(wy) == "number" then return wx, wy end
+  return nil
+end
+
+--- Center of the square the player is facing (falls back to the player's own
+-- square center when the facing API is unavailable).
+local function facingSquareCenter(player)
+  if player == nil or type(player.getSquare) ~= "function" then return nil end
+  local ok, sq = pcall(player.getSquare, player)
+  if not ok or sq == nil then return nil end
+  local sx, sy = sq:getX(), sq:getY()
+  local fx, fy = sx, sy
+  if type(player.getDir) == "function" and type(IsoDirections) == "table"
+      and type(IsoDirections.getDirectionVector) == "function" then
+    local okDir, dir = pcall(player.getDir, player)
+    if okDir and dir ~= nil then
+      local okVec, dx, dy = pcall(IsoDirections.getDirectionVector, dir)
+      if okVec and type(dx) == "number" and type(dy) == "number" then
+        fx, fy = sx + dx, sy + dy
+      end
+    end
+  end
+  return fx + 0.5, fy + 0.5
 end
 
 --- Robustly resolve what the player clicked on.
@@ -159,33 +203,54 @@ local function resolveContext(worldObjects, localPlayer)
   -- Expand and scan for zombies / players (with neighbours so clicks that
   -- barely miss a prone zombie still work).
   local zones = expandWithNeighbours(squares)
-  local best = { zombie = nil, player = nil, zombieDist = 99999, playerDist = 99999 }
+
+  -- u4: nearest-zombie fallback. Candidates are built from every zombie on the
+  -- clicked squares (plus neighbours) and the one closest to the click point
+  -- wins (<= 0.5 tiles, deterministic tie-break on the online id). The radius
+  -- is never widened. When the click point cannot be resolved, the center of
+  -- the square the player faces is used instead.
+  local clickX, clickY = clickWorldPoint(squares[1] and squares[1]:getZ() or 0)
+  if clickX == nil then clickX, clickY = facingSquareCenter(localPlayer) end
+  local zombieCandidates = {}
   for _, sq in ipairs(zones) do
-    local z = zombieOnSquare(sq)
-    if z then
-      local d = squareDist(sq, squares[1])
-      if d < best.zombieDist then
-        best.zombie = z
-        best.zombieDist = d
+    for _, z in ipairs(zombiesOnSquare(sq)) do
+      local zx, zy = z:getX(), z:getY()
+      if type(zx) == "number" and type(zy) == "number" then
+        local id = nil
+        if type(z.getOnlineID) == "function" then
+          local okId, onlineId = pcall(z.getOnlineID, z)
+          if okId then id = onlineId end
+        end
+        table.insert(zombieCandidates, { x = zx, y = zy, id = id, zombie = z })
       end
     end
+  end
+  local bestZombie = nil
+  if clickX ~= nil and clickY ~= nil then
+    local picked = ZLCompat.pickNear(zombieCandidates, clickX, clickY, 0.5)
+    if picked then bestZombie = picked.zombie end
+  end
+
+  -- Remote players keep their square ranking (not part of this defect).
+  local bestPlayer, bestPlayerDist = nil, 99999
+  for _, sq in ipairs(zones) do
     local p = remotePlayerOnSquare(sq, localPlayer)
     if p then
       local d = squareDist(sq, squares[1])
-      if d < best.playerDist then
-        best.player = p
-        best.playerDist = d
+      if d < bestPlayerDist then
+        bestPlayer = p
+        bestPlayerDist = d
       end
     end
   end
 
   local clickedSquare = squares[1]
-  if best.zombie then
-    clickedSquare = best.zombie:getSquare() or clickedSquare
-  elseif best.player then
-    clickedSquare = best.player:getSquare() or clickedSquare
+  if bestZombie then
+    clickedSquare = bestZombie:getSquare() or clickedSquare
+  elseif bestPlayer then
+    clickedSquare = bestPlayer:getSquare() or clickedSquare
   end
-  return clickedSquare, best.zombie, best.player
+  return clickedSquare, bestZombie, bestPlayer
 end
 
 --- Check whether an object is a corpse-like target usable for necrophilia:

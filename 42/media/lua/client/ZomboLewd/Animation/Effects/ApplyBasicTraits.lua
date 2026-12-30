@@ -77,6 +77,12 @@ end
 table.insert(ActionEvents.Update, function(action)
 	local character = action.character
 	if not action.character:isZombie() then 		
+		-- u4: time-based stat deltas. Slider rates keep their u3 meaning
+		-- ("per tick at 60 fps"); dt is the real elapsed time and is clamped
+		-- inside ZLCompat.frameDelta so a pause/tab-out cannot dump a burst.
+		local now = getTimestampMs()
+		local dt = action.zlStatMs and (now - action.zlStatMs) or 0
+		action.zlStatMs = now
 		local otherAction = action.otherAction
 		local stats = character:getStats()
 		local bodyDamage = character:getBodyDamage()
@@ -117,9 +123,10 @@ table.insert(ActionEvents.Update, function(action)
 			character:getXp():AddXP(Perks.Strength, 0.02)
 		end
 		--- Decrease stress/panic/unhappiness (configurable in ModOptionsZomboLewd.lua)
-		stress = stress - sceneOptions().stress
-		panic = panic - sceneOptions().panic
-		unhappiness = unhappiness - sceneOptions().unhappy
+		--- u4: scaled by real elapsed time, not by frame count.
+		stress = stress - ZLCompat.frameDelta(sceneOptions().stress, dt)
+		panic = panic - ZLCompat.frameDelta(sceneOptions().panic, dt)
+		unhappiness = unhappiness - ZLCompat.frameDelta(sceneOptions().unhappy, dt)
 		--- Decrease boredom
 		boredom = boredom - 0.002
 		--- Increase wetness
@@ -259,6 +266,8 @@ table.insert(ActionEvents.Start, function(action)
 	if character == nil then return end
 	local md = character:getModData()
 	if md then md.zomboLewdSceneCompleted = nil end
+	-- u4: the first Update tick of a scene must not see the previous scene clock.
+	action.zlStatMs = nil
 end)
 
 -- u1: the completion marker describes one scene, not the whole session.

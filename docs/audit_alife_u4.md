@@ -1,3 +1,15 @@
+### RE-CHECK 1.5.6 (u4) - PRE-COMPUTED AUDIT RESULTS
+*(v1.0.0 banner superseded; v1.0.0 verdicts kept for history)*
+- **A1 (markCorpse caller)**: `ALifeShellSimulation.lua` `Sim.markCorpse` (:27-41) sets `ProjectALifeCorpseOf=uid`, clears `Owned`/`Actor`. Called via `pcall` in `ALifeLifecycle.lua` during death transition.
+- **A2 (Cache pattern)**: `ALifeAnimationClient.lua` uses weak tables, `uid+generation` key, `getCurrentSquare()`/`isExistInTheWorld()` validation, `getZombieList()` rescan (~1000ms), reset on generation.
+- **A3 (F4 Tie.lua)**: Dehydrate refusal updated to include `Compat.isHeld(shell)` alongside `isSubdued`/`AnimInProgress` to protect scene-leased shells.
+- **A4 (F5 FindByOnlineId)**: :394 scan wrapped with TTL=1000ms cache, validating `uid+generation` and `isExistInTheWorld()` before returning.
+- **A5 (F6 resolveContext)**: :137-200 updated. Prioritizes clicked zombie, fallback to `ZLCompat.pickNear` (maxDist 0.5) to fix neighbor-pick defect.
+- **A6 (F7 stat deltas)**: Per-tick stat block updated to inject `dt` (clamped 250ms) via `ZLCompat.frameDelta`.
+- **A7 (F8 origin audit)**: Origin audit: consistent, no change. Normalized at `holdPos` to tile center (`floor(v)+0.5`). No config edits needed.
+- **A8 (F9/F10 merge)**: F10 `ZLRapeZombie` merged into F9 `ZLSexPlay.playCustomWithZombie`. F10 retained as thin adapter for external references.
+- **A9 (F11 reputation/MP)**: F11 `Subdue`/`StartSceneWith` now call `ProjectALife.Reputation.onPlayerProvoked` for living shells. MP drain/kill guarded by `serverHealthScale`.
+
 # Аудит API Project A-Life под u4 (2026-12-30)
 
 > ⚠️ **ВЕРСИЯ ПОД ВОПРОСОМ — выводы по v1.0.0 НЕ финальны.** Присланные для этого аудита файлы

@@ -101,114 +101,13 @@ function ZLSexPlay.subdueWithRope(player, zombie)
     return true
 end
 
---- Ensure the zombie is subdued, then play a sex scene with it.
--- Runs entirely on the client that owns the player (menu/key action are only
--- ever created for the local player). In multiplayer the subdued state is
--- re-applied through the server, everything else is a purely local animation.
--- @param player IsoPlayer
--- @param zombie IsoZombie (must be dead-on-the-ground/subdued or knocked down)
--- @param positions list of animation-position tags (defaults to ZLSexPlay.DefaultPositions)
--- @return true when a scene has been started
-function ZLSexPlay.playWithZombie(player, zombie, positions, necro)
-    if not player or not zombie then return false end
-    -- Both actors male: never start a scene, show the same-sex warning.
-    if type(player.isFemale) == "function" and type(zombie.isFemale) == "function" then
-        if not player:isFemale() and not zombie:isFemale() then
-            player:Say(getText("IGUI_Phrase_same_sex"))
-            return false
-        end
-    end
+--- u4: shared zombie-scene runner (u2/u3 lifecycle). Runs after the animation
+-- is picked and every refusal has passed: hold lease, subdue, dressOnce,
+-- cleanup, MP scene relay. playWithZombie and playCustomWithZombie both use
+-- this single lifecycle (one busy-state owner, no duplicated cleanup).
+local function runZombieScene(player, targetZombie, selectedAnimation, necro, reanimatedCorpse)
     local Compat = _G.ZomboLewdProjectAlife
-    local isDeadBody = instanceof(zombie, "IsoDeadBody")
-    local targetDead = type(zombie.isDead) == "function" and zombie:isDead()
-    local alifeCorpse = Compat ~= nil and type(Compat.isCorpse) == "function" and Compat.isCorpse(zombie)
-    if necro == nil then
-        necro = (isDeadBody or targetDead or alifeCorpse) and true or false
-    end
-    if not necro and (targetDead or alifeCorpse) then
-        return false
-    end
-    if ZLSexPlay.isBusy(player) then return false end
-
-    -- A dead body (IsoDeadBody) cannot drive an animation itself: reanimate it
-    -- temporarily and put it back as a corpse when the scene ends.
-    local reanimatedCorpse = false
-    if isDeadBody then
-        if not necro then return false end
-        if type(zombie.isAnimal) == "function" and zombie:isAnimal() then return false end
-        local okR, reanimated = pcall(zombie.reanimate, zombie)
-        if not okR or not reanimated then return false end
-        zombie = reanimated
-        reanimatedCorpse = true
-        -- A freshly reanimated corpse starts as an on-floor "reanimated player"
-        -- zombie; that state takes priority over the bump animation and calls
-        -- setBumpType("") on exit, so only the player would animate. Clear the
-        -- reanimation/floor flags so the bump pose can actually play.
-        local function callMethod(obj, method, ...)
-            if type(obj[method]) == "function" then
-                pcall(obj[method], obj, ...)
-            end
-        end
-        callMethod(zombie, "setOnFloor", false)
-        callMethod(zombie, "setReanimate", false)
-        callMethod(zombie, "setReanimateTimer", 0)
-        callMethod(zombie, "setCrawler", false)
-        callMethod(zombie, "setCanWalk", true)
-        callMethod(zombie, "setFallOnFront", false)
-        callMethod(zombie, "setReanimatedPlayer", false)
-        callMethod(zombie, "setWasFakeDead", false)
-        callMethod(zombie, "setBumpDone", false)
-        callMethod(zombie, "setBumpFall", false)
-        callMethod(zombie, "setBumpStaggered", false)
-        if type(zombie.clearVariable) == "function" then
-            pcall(zombie.clearVariable, zombie, "ReanimateAnim")
-            pcall(zombie.clearVariable, zombie, "BumpAnimFinished")
-        end
-    end
-    if not zombie or (type(zombie.isDead) == "function" and zombie:isDead()) then return false end
-
     local opts = PZAPI.ModOptions:getOptions("ZomboLewdFramework")
-    local targetZombie = zombie
-
-    local requesterFemale = player:isFemale()
-    local targetFemale    = targetZombie:isFemale()
-    local maleCount, femaleCount
-    if requesterFemale and targetFemale then
-        maleCount, femaleCount = 0, 2
-        -- Female/female scenes only support the slow ("Consent") animation.
-        positions = { "Consent" }
-    else
-        -- F/M and M/F configs have one male and one female actor.
-        maleCount, femaleCount = 1, 1
-    end
-
-    local tags
-    if necro then
-        -- Necrophilia picks a random animation by the gender pair tag only:
-        -- NecroF2F / NecroF2M / NecroM2F (no position submenu / position tag).
-        if requesterFemale and targetFemale then
-            tags = { "NecroF2F" }
-        elseif requesterFemale and not targetFemale then
-            tags = { "NecroF2M" }
-        else
-            tags = { "NecroM2F" }
-        end
-    else
-        positions = positions or DefaultPositions
-        local sPosition = positions[ZombRand(1, #positions + 1)]
-        tags = { sPosition }
-        if requesterFemale and targetFemale then
-            tags[#tags + 1] = "f2f"
-        end
-    end
-
-    local availableAnimations = AnimationUtils:getAnimations(2, maleCount, femaleCount, tags)
-    if not availableAnimations or #availableAnimations == 0 then
-        return false
-    end
-    local randomIndex       = ZombRand(1, #availableAnimations + 1)
-    local selectedAnimation = availableAnimations[randomIndex]
-    if not selectedAnimation then return false end
     -- u3: lease/subdue only after ALL refusals (same leak class fixed in u2 menus).
     if not necro then
         if Compat and type(Compat.hold) == "function" then Compat.hold(targetZombie) end
@@ -382,6 +281,155 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro)
         })
     end
     return true
+end
+
+--- u4: resolve an animation reference: an animation record (table) or an id
+-- (string) looked up through AnimationUtils.
+local function resolveCustomAnimation(animId)
+    if type(animId) == "table" then
+        if animId.id ~= nil then return animId end
+        return nil
+    end
+    if type(animId) ~= "string" or animId == "" then return nil end
+    local ok, anim = pcall(AnimationUtils.getCurrentAnimation, AnimationUtils, animId)
+    if ok then return anim end
+    return nil
+end
+
+--- Ensure the zombie is subdued, then play a sex scene with it.
+-- Runs entirely on the client that owns the player (menu/key action are only
+-- ever created for the local player). In multiplayer the subdued state is
+-- re-applied through the server, everything else is a purely local animation.
+-- @param player IsoPlayer
+-- @param zombie IsoZombie (must be dead-on-the-ground/subdued or knocked down)
+-- @param positions list of animation-position tags (defaults to ZLSexPlay.DefaultPositions)
+-- @return true when a scene has been started
+function ZLSexPlay.playWithZombie(player, zombie, positions, necro)
+    if not player or not zombie then return false end
+    -- Both actors male: never start a scene, show the same-sex warning.
+    if type(player.isFemale) == "function" and type(zombie.isFemale) == "function" then
+        if not player:isFemale() and not zombie:isFemale() then
+            player:Say(getText("IGUI_Phrase_same_sex"))
+            return false
+        end
+    end
+    local Compat = _G.ZomboLewdProjectAlife
+    local isDeadBody = instanceof(zombie, "IsoDeadBody")
+    local targetDead = type(zombie.isDead) == "function" and zombie:isDead()
+    local alifeCorpse = Compat ~= nil and type(Compat.isCorpse) == "function" and Compat.isCorpse(zombie)
+    if necro == nil then
+        necro = (isDeadBody or targetDead or alifeCorpse) and true or false
+    end
+    if not necro and (targetDead or alifeCorpse) then
+        return false
+    end
+    if ZLSexPlay.isBusy(player) then return false end
+
+    -- A dead body (IsoDeadBody) cannot drive an animation itself: reanimate it
+    -- temporarily and put it back as a corpse when the scene ends.
+    local reanimatedCorpse = false
+    if isDeadBody then
+        if not necro then return false end
+        if type(zombie.isAnimal) == "function" and zombie:isAnimal() then return false end
+        local okR, reanimated = pcall(zombie.reanimate, zombie)
+        if not okR or not reanimated then return false end
+        zombie = reanimated
+        reanimatedCorpse = true
+        -- A freshly reanimated corpse starts as an on-floor "reanimated player"
+        -- zombie; that state takes priority over the bump animation and calls
+        -- setBumpType("") on exit, so only the player would animate. Clear the
+        -- reanimation/floor flags so the bump pose can actually play.
+        local function callMethod(obj, method, ...)
+            if type(obj[method]) == "function" then
+                pcall(obj[method], obj, ...)
+            end
+        end
+        callMethod(zombie, "setOnFloor", false)
+        callMethod(zombie, "setReanimate", false)
+        callMethod(zombie, "setReanimateTimer", 0)
+        callMethod(zombie, "setCrawler", false)
+        callMethod(zombie, "setCanWalk", true)
+        callMethod(zombie, "setFallOnFront", false)
+        callMethod(zombie, "setReanimatedPlayer", false)
+        callMethod(zombie, "setWasFakeDead", false)
+        callMethod(zombie, "setBumpDone", false)
+        callMethod(zombie, "setBumpFall", false)
+        callMethod(zombie, "setBumpStaggered", false)
+        if type(zombie.clearVariable) == "function" then
+            pcall(zombie.clearVariable, zombie, "ReanimateAnim")
+            pcall(zombie.clearVariable, zombie, "BumpAnimFinished")
+        end
+    end
+    if not zombie or (type(zombie.isDead) == "function" and zombie:isDead()) then return false end
+
+    local targetZombie = zombie
+
+    local requesterFemale = player:isFemale()
+    local targetFemale    = targetZombie:isFemale()
+    local maleCount, femaleCount
+    if requesterFemale and targetFemale then
+        maleCount, femaleCount = 0, 2
+        -- Female/female scenes only support the slow ("Consent") animation.
+        positions = { "Consent" }
+    else
+        -- F/M and M/F configs have one male and one female actor.
+        maleCount, femaleCount = 1, 1
+    end
+
+    local tags
+    if necro then
+        -- Necrophilia picks a random animation by the gender pair tag only:
+        -- NecroF2F / NecroF2M / NecroM2F (no position submenu / position tag).
+        if requesterFemale and targetFemale then
+            tags = { "NecroF2F" }
+        elseif requesterFemale and not targetFemale then
+            tags = { "NecroF2M" }
+        else
+            tags = { "NecroM2F" }
+        end
+    else
+        positions = positions or DefaultPositions
+        local sPosition = positions[ZombRand(1, #positions + 1)]
+        tags = { sPosition }
+        if requesterFemale and targetFemale then
+            tags[#tags + 1] = "f2f"
+        end
+    end
+
+    local availableAnimations = AnimationUtils:getAnimations(2, maleCount, femaleCount, tags)
+    if not availableAnimations or #availableAnimations == 0 then
+        return false
+    end
+    local randomIndex       = ZombRand(1, #availableAnimations + 1)
+    local selectedAnimation = availableAnimations[randomIndex]
+    if not selectedAnimation then return false end
+    return runZombieScene(player, targetZombie, selectedAnimation, necro, reanimatedCorpse)
+end
+
+--- u4: custom-animation zombie scene (merged from ZLRapeZombie). Same lifecycle
+-- as playWithZombie: busy state, hold lease, dressOnce and cleanup; the animation
+-- is supplied explicitly (id string or animation record) instead of picked from
+-- a position tag.
+-- @param player IsoPlayer
+-- @param zombie IsoZombie living/subdued target (corpses are refused here)
+-- @param animId animation id (string) or animation record (table)
+-- @return true when a scene has been started
+function ZLSexPlay.playCustomWithZombie(player, zombie, animId, opts)
+    if not player or not zombie then return false end
+    if type(player.isFemale) == "function" and type(zombie.isFemale) == "function" then
+        if not player:isFemale() and not zombie:isFemale() then
+            player:Say(getText("IGUI_Phrase_same_sex"))
+            return false
+        end
+    end
+    local Compat = _G.ZomboLewdProjectAlife
+    local targetDead = type(zombie.isDead) == "function" and zombie:isDead()
+    local alifeCorpse = Compat ~= nil and type(Compat.isCorpse) == "function" and Compat.isCorpse(zombie)
+    if targetDead or alifeCorpse then return false end
+    if ZLSexPlay.isBusy(player) then return false end
+    local selectedAnimation = resolveCustomAnimation(animId)
+    if selectedAnimation == nil then return false end
+    return runZombieScene(player, zombie, selectedAnimation, false, false)
 end
 
 --- Start a mutual player-player scene on THIS client.

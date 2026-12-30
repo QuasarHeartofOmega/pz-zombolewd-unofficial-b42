@@ -390,18 +390,93 @@ end
 -- пути вообще не проходит — он остаётся лежать без постоянных апдейтов.
 local REAPPLY_COOLDOWN_MS = 4000
 
+-- u4: FindByOnlineId cache. A full getZombieList() scan ran on every call
+-- (several callers hit it every tick). TTL is 1 s and every hit is validated:
+-- the zombie must still exist in the world and, for A-Life shells, the
+-- uid+generation identity must still match (scrubShell/recoverShell replace it).
+local findCache = {}
+local FIND_TTL = 1000
+
+local function findCacheCompat()
+    local compat = _G.ZLCompat
+    if type(compat) == "table" and type(compat.cacheFresh) == "function"
+            and type(compat.sameIdentity) == "function" then
+        return compat
+    end
+    local ok, mod = pcall(require, "ZomboLewd/ZLCompat")
+    if ok and type(mod) == "table" then return mod end
+    return nil
+end
+
+local function findCacheEntryFresh(entry, now, compat)
+    if compat ~= nil then return compat.cacheFresh(entry, now, FIND_TTL) == true end
+    return (now - (tonumber(entry.at) or 0)) < FIND_TTL
+end
+
+local function findCacheSameIdentity(entry, md, compat)
+    if compat ~= nil then
+        return compat.sameIdentity(entry.uid, entry.gen, md.ProjectALifeUID, md.ProjectALifeGeneration) == true
+    end
+    return entry.uid == md.ProjectALifeUID and entry.gen == md.ProjectALifeGeneration
+end
+
+local function findCacheAlive(z)
+    if z == nil then return false end
+    if type(z.isExistInTheWorld) == "function" then
+        local ok, inWorld = pcall(z.isExistInTheWorld, z)
+        if not ok or inWorld ~= true then return false end
+    end
+    if type(z.getCurrentSquare) == "function" then
+        local ok, sq = pcall(z.getCurrentSquare, z)
+        if not ok or sq == nil then return false end
+    end
+    return true
+end
+
 --- Найти зомби по его сетевому id (работает и на клиенте, и на сервере).
 function ZombieHandler.FindByOnlineId(id)
     if not id then return nil end
+    local now = getTimestampMs()
+    local compat = findCacheCompat()
+    local entry = findCache[id]
+    if entry ~= nil then
+        local zombie = entry.zombie
+        if zombie ~= nil and findCacheEntryFresh(entry, now, compat) and findCacheAlive(zombie) then
+            local okMd, md = pcall(zombie.getModData, zombie)
+            if okMd and type(md) == "table" and findCacheSameIdentity(entry, md, compat) then
+                return zombie
+            end
+        end
+        findCache[id] = nil
+    end
+
     local zombieList = getCell():getZombieList()
     if not zombieList then return nil end
     for i = 0, zombieList:size() - 1 do
         local z = zombieList:get(i)
         if z:getOnlineID() == id then
+            local okMd, md = pcall(z.getModData, z)
+            local uid, gen = nil, nil
+            if okMd and type(md) == "table" then
+                uid, gen = md.ProjectALifeUID, md.ProjectALifeGeneration
+            end
+            findCache[id] = { zombie = z, at = now, uid = uid, gen = gen }
             return z
         end
     end
     return nil
+end
+
+-- u4: drop the cache entry on death so a recycled online id cannot resolve to
+-- the stale object; existence/identity are re-validated on every hit anyway.
+if type(Events) == "table" and Events.OnZombieDead ~= nil
+        and type(Events.OnZombieDead.Add) == "function" then
+    Events.OnZombieDead.Add(function(z)
+        if z ~= nil and z.getOnlineID ~= nil then
+            local okId, zid = pcall(z.getOnlineID, z)
+            if okId and zid ~= nil then findCache[zid] = nil end
+        end
+    end)
 end
 
 --- Полностью "выключает" зомби: он лежит на спине и не требует

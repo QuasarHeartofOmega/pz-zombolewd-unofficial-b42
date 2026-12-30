@@ -39,6 +39,40 @@
   оригинала или другая площадка.
 - Держать резервную копию кода вне GitHub.
 
+## 4.0.0-u4 (Beta)
+### Fixed
+- Аудит A-Life переведён на 1.5.6 (zip в docs/): выводы v1.0.0 инвертированы — AIFence, TalkRowHook,
+  Intents.addChoice, Talk.choiceHandlers, Speech.alive и drag-lease живы; автор ProjectALifeCorpseOf
+  найден (ShellSimulation.markCorpse). Документ аудита обновлён с доказательствами file:line.
+- Хук Fence.apply терял второй аргумент (suppliedData) — форсировал повторное чтение modData каждый
+  кадр на каждый шелл. Аргумент пробрасывается.
+- Дубль строки «предложить секс»: Hook.register уже вставляет intent с show=Hook.never, а повторный
+  addChoice ЗАМЕНЯЛ её на живую show() (1.5.6 :451) — строка появлялась дважды. Регистрация одна.
+- Consent по фракциям: hostile — строка не показывается и обработчик молчит; careful — вежливый отказ
+  (новая фраза EN/RU); neutral/friendly — разрешено. Гейт и на клиенте, и на сервере (authoritative).
+- Принудительная сцена с живым A-Life NPC теперь эскалирует репутацию серверно
+  (Reputation.onPlayerProvoked), а не проходит бесследно.
+- MP: урон/убийство A-Life шелла в drain/necro запрещены (serverHealthScale 0.06 ≈ 3 HP).
+- Кэш FindByOnlineId: TTL 1 с, валидация живости и uid+generation, сброс по OnZombieDead —
+  больше нет полного скана getZombieList на каждое обращение.
+- Дельты статов считаются от реального времени (dt, кламп 250 мс), а не от кадра: на 30/60/144 FPS
+  эффект одинаков; пауза/альт-таб не выливает накопленный дельта-залп.
+- resolveContext больше не берёт первого/случайного зомби с квадрата: приоритет у кликнутого,
+  фолбэк — ближайший к точке клика (<=0.5 тайла, детерминированный тай-брейк по id).
+- ZLRapeZombie слит в ZLSexPlay (playCustomWithZombie): один владелец busy-состояния, один lifecycle,
+  dressOnce/hold-after-refusals без дублей; файл оставлен тонким адаптером ради внешних ссылок.
+- Аренда A-Life: ключ uid+generation, перепривязка после recoverShell/scrubShell; Tie.lua отказывает
+  dehydrate и для шеллов в сцене (isHeld), не только isSubdued/AnimInProgress.
+### Audit
+- Origin (угол/центр тайла) и offset'ы конфигов: результат A7 зафиксирован в docs/audit_alife_u4.md
+  (правка кода — только если доказан полутайловый сдвиг; иначе «consistent, no change»).
+### Known limitations
+- Канал Beta: агент не проверял в живой игре; обязателен смоук SP + 2 клиента + выделенный сервер.
+- careful-stance: вежливый отказ вместо pending YES/NO (явное согласие через вопрос — отложено).
+- allied-фракция не эскалирует репутацию при нападении (особенность матрицы A-Life, не наша).
+### Manual removal required
+Список ручных удалений из u2/u3 остаётся в силе (архив только добавляет/заменяет).
+
 ## 4.0.0-u3 (Beta)
 ### Fixed
 - MP: клиентские обработчики сетевых команд (SexAsk/SceneStart/Subdue и др.) обращались к

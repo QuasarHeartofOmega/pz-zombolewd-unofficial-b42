@@ -20,6 +20,8 @@ jobs:
         run: lua5.1 tests/u2_test.lua
       - name: u3 unit tests
         run: lua5.1 tests/u3_test.lua
+      - name: u4 unit tests
+        run: lua5.1 tests/u4_test.lua
       - name: lint new code only
         run: luacheck 42/media/lua/shared/ZomboLewd/ZLCompat.lua tests --std lua51
       - name: asset guard (repo must stay text-only)

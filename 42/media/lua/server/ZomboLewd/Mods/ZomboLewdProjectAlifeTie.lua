@@ -40,6 +40,13 @@ local function shellIsProtected(shell)
         local ok, md = pcall(shell.getModData, shell)
         if ok and type(md) == "table" and md.isSubdued == true then return true end
     end
+    -- u4: a shell leased by a running ZomboLewd scene must not be dehydrated
+    -- either - the lease lives on the object (Compat._held), not on isSubdued.
+    local Compat = _G.ZomboLewdProjectAlife
+    if type(Compat) == "table" and type(Compat.isHeld) == "function" then
+        local okHeld, held = pcall(Compat.isHeld, shell)
+        if okHeld and held == true then return true end
+    end
     return false
 end
 

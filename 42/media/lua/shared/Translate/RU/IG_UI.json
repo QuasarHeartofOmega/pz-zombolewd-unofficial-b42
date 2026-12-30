@@ -23,6 +23,7 @@
 	"IGUI_Phrase_sex_declined" : "Ваше предложение по сексу было отклонено",
 	"IGUI_Phrase_npc_accept_sex" : "Ладно. Иди сюда...",
 	"IGUI_Phrase_npc_same_sex" : "Я не по этой части, извини.",
+	"IGUI_Phrase_npc_careful_sex": "Не сейчас, извини.",
 	"IGUI_Zl_Stats_Part" : "Zombolewd эффекты на статы",
 	"IGUI_StressDecrease" : "Снижение стресса за тик",
 	"IGUI_StressDecrease_TT" : "Насколько снижается стресс за каждый тик анимации во время секса",

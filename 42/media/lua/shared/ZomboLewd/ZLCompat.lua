@@ -2,7 +2,7 @@
 -- every function takes plain values so the whole file is unit-testable off-game.
 local ZLCompat = {}
 
-ZLCompat.PATCH = "4.0.0-u3"
+ZLCompat.PATCH = "4.0.0-u4"
 ZLCompat.MAX_REACH = 1.5          -- tiles, horizontal, same z level
 ZLCompat.MAX_WAIT_TICKS = 250     -- matches the escape hatch already used by ZLSexPlay
 ZLCompat.REALIGN_DEADZONE = 0.35  -- below this drift do not touch coordinates at all
@@ -65,6 +65,45 @@ function ZLCompat.tagsAll(v) return v ~= false end
 function ZLCompat.mayFeed(targetDead, targetFakeDead, alreadyDrained, necroScene)
     if targetDead or targetFakeDead or alreadyDrained or necroScene then return false end
     return true
+end
+
+-- u4: frame-rate independent stat deltas. Slider rates keep their u3 meaning
+-- ("per tick at 60 fps"); dt is real elapsed ms, clamped so a pause/tab-out
+-- cannot dump a huge delta into stats. Pure helper, unit-testable off-game.
+function ZLCompat.frameDelta(rate, dtMs)
+    if type(rate) ~= "number" or rate ~= rate then return 0 end
+    if type(dtMs) ~= "number" or dtMs ~= dtMs or dtMs <= 0 then return 0 end
+    if dtMs > 250 then dtMs = 250 end
+    return rate * (dtMs / 1000) * 60
+end
+-- u4: nearest candidate to a click point. candidates = { {x=,y=,id=}, ... }.
+-- Deterministic: distance first, then numeric id tie-break. nil when none in range.
+function ZLCompat.pickNear(candidates, x, y, maxDist)
+    if type(candidates) ~= "table" or type(x) ~= "number" or type(y) ~= "number" then return nil end
+    local best, bestD, bestId = nil, nil, nil
+    for _, c in ipairs(candidates) do
+        if type(c) == "table" and type(c.x) == "number" and type(c.y) == "number" then
+            local dx, dy = c.x - x, c.y - y
+            local d = math.sqrt(dx * dx + dy * dy)
+            if d <= (maxDist or 0.5) then
+                local id = tonumber(c.id) or math.huge
+                if bestD == nil or d < bestD or (d == bestD and id < bestId) then
+                    best, bestD, bestId = c, d, id
+                end
+            end
+        end
+    end
+    return best
+end
+-- u4: FindByOnlineId cache TTL check (pure).
+function ZLCompat.cacheFresh(entry, now, ttl)
+    if type(entry) ~= "table" or type(now) ~= "number" then return false end
+    return (now - (tonumber(entry.at) or 0)) < (ttl or 1000)
+end
+-- u4: A-Life shell identity (uid+generation) survives object replacement only
+-- when BOTH match; nil==nil is a valid match for non-A-Life zombies.
+function ZLCompat.sameIdentity(uidA, genA, uidB, genB)
+    return uidA == uidB and genA == genB
 end
 
 _G.ZLCompat = ZLCompat

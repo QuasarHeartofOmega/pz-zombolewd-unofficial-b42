@@ -48,7 +48,7 @@ end
 --
 -- The one gate A-Life offers is the drag lease: while
 -- modData.ProjectALifeDragUntilMs is in the future, Animations.apply/clear
--- refuse to touch that shell (ALifeAnimations.lua:572-576, 1653, 1698). We use
+-- refuse to touch that shell (1.5.6: dragLocked :611-615, clear :1869, apply :1927). We use
 -- it as a time-boxed hold that we refresh every tick while a ZomboLewd scene
 -- runs, then release when the scene ends.
 
@@ -171,6 +171,9 @@ function Compat.hold(zombie)
         untilMs = nowMs() + Compat.MAX_HOLD_MS,
         wasTied = isTiedNow(zombie),
         scene = true,
+        uid = md.ProjectALifeUID,
+        gen = md.ProjectALifeGeneration,
+        onlineId = zombie.getOnlineID and zombie:getOnlineID() or nil,
     }
     return true
 end
@@ -181,6 +184,12 @@ function Compat.wasTied(zombie)
     local entry = zombie ~= nil and Compat._held[zombie] or nil
     if entry == nil then return isTiedNow(zombie) end
     return entry.wasTied == true
+end
+
+--- u4: whether this zombie object currently holds a ZomboLewd lease (scene or
+-- persistent downed hold). Used by the A-Life dehydrate refusal in Tie.lua.
+function Compat.isHeld(zombie)
+    return zombie ~= nil and Compat._held[zombie] ~= nil
 end
 
 --- Mark the ZomboLewd scene as finished for this shell. Must be called by every
@@ -206,7 +215,11 @@ function Compat.keepDown(zombie)
     pcall(zombie.setUseless, zombie, true)
     local entry = Compat._held[zombie]
     if entry == nil then
-        entry = {}
+        entry = {
+            uid = md.ProjectALifeUID,
+            gen = md.ProjectALifeGeneration,
+            onlineId = zombie.getOnlineID and zombie:getOnlineID() or nil,
+        }
         Compat._held[zombie] = entry
     end
     if entry.scene then
@@ -307,9 +320,11 @@ function Compat.installFenceHooks()
     local fence = type(root) == "table" and root.AIFence or nil
     if type(fence) ~= "table" or type(fence.apply) ~= "function" then return end
     local originalApply = fence.apply
-    fence.apply = function(shell)
+    -- u4: Fence.apply(shell, suppliedData) - forward the pre-read modData marks,
+    -- dropping them forced a second getModData per shell per frame (perf5_body_memo).
+    fence.apply = function(shell, suppliedData)
         if shell ~= nil and Compat._held[shell] ~= nil then return true end
-        return originalApply(shell)
+        return originalApply(shell, suppliedData)
     end
     hooksInstalled = true
 end
@@ -325,11 +340,54 @@ function Compat.startLocalScene(player, zombie)
     return ZLSexPlay.playWithZombie(player, zombie)
 end
 
+-- u4: the stored Lua object can leave the world while the shell lives on:
+-- server ALifeShellAdapter.scrubShell wipes every modData key with the
+-- "ProjectALife" prefix, and recoverShell replaces the object itself. A held
+-- object that is gone is rebound to the live one by online id, but ONLY when
+-- the uid+generation identity matches (nil==nil covers plain zombies).
+local function heldStillInWorld(zombie)
+    if zombie == nil then return false end
+    if type(zombie.isExistInTheWorld) ~= "function" then return true end
+    local ok, inWorld = pcall(zombie.isExistInTheWorld, zombie)
+    if not ok then return true end -- cannot tell; keep the old behaviour
+    return inWorld == true
+end
+
+local function rebindHeld(zombie, entry)
+    if entry.onlineId == nil then return nil end
+    local okZH, handler = pcall(require, "ZomboLewd/ZomboLewdZombieHandler")
+    if not okZH or type(handler) ~= "table" or type(handler.FindByOnlineId) ~= "function" then return nil end
+    local okF, newZombie = pcall(handler.FindByOnlineId, entry.onlineId)
+    if not okF or newZombie == nil or newZombie == zombie then return nil end
+    local okMd, newMd = pcall(newZombie.getModData, newZombie)
+    if not okMd or type(newMd) ~= "table" then return nil end
+    local compat = _G.ZLCompat
+    if type(compat) ~= "table" or type(compat.sameIdentity) ~= "function" then
+        local okReq, mod = pcall(require, "ZomboLewd/ZLCompat")
+        if okReq then compat = mod end
+    end
+    if type(compat) ~= "table" or type(compat.sameIdentity) ~= "function" then return nil end
+    if compat.sameIdentity(entry.uid, entry.gen, newMd.ProjectALifeUID, newMd.ProjectALifeGeneration) ~= true then
+        return nil
+    end
+    return newZombie, newMd
+end
+
 -- Keep the lease refreshed for every shell that is currently in a scene, and for
 -- tied shells until they are untied or die.
 local function onTick()
+    local rebinds = nil
     for zombie, entry in pairs(Compat._held) do
-        if entry.persistent then
+        if not heldStillInWorld(zombie) then
+            -- u4: ONE rebind attempt; no identity match -> release the lease.
+            local newZombie, newMd = rebindHeld(zombie, entry)
+            if newZombie ~= nil then
+                if rebinds == nil then rebinds = {} end
+                table.insert(rebinds, { old = zombie, new = newZombie, entry = entry, md = newMd })
+            else
+                Compat.release(zombie)
+            end
+        elseif entry.persistent then
             local okDead, dead = pcall(zombie.isDead, zombie)
             local okSub, subdued = pcall(zombie.getVariableBoolean, zombie, "isSubdued")
             if (okDead and dead == true) or Compat.isCorpse(zombie)
@@ -342,6 +400,17 @@ local function onTick()
             Compat.release(zombie)
         else
             Compat.refresh(zombie)
+        end
+    end
+    -- u4: rebinds are applied after the traversal (adding keys while iterating
+    -- with pairs is undefined in Lua).
+    if rebinds ~= nil then
+        for _, r in ipairs(rebinds) do
+            Compat._held[r.old] = nil
+            Compat._held[r.new] = r.entry
+            r.entry.untilMs = nowMs() + Compat.MAX_HOLD_MS
+            applyLease(r.md, nowMs() + Compat.HOLD_MS)
+            pcall(r.new.setUseless, r.new, true)
         end
     end
 end
@@ -418,6 +487,25 @@ local function offerSexHandler(def, record, shell, player)
         end
     end
 
+    -- u4: consent by faction stance. hostile -> silent refuse; careful -> polite
+    -- refusal line (explicit YES/NO pending flow is deferred, see CHANGELOG).
+    -- neutral/friendly -> proceed. Server re-checks in ZomboLewdProjectAlifeTalk.
+    do
+        local root = _G.ProjectALife
+        local talk = type(root) == "table" and root.Talk or nil
+        local stance = nil
+        if type(talk) == "table" and type(talk.stance) == "function" and type(record) == "table" then
+            local okS, s = pcall(talk.stance, record, player)
+            if okS then stance = s end
+        end
+        if stance == "hostile" then return nil end
+        if stance == "careful" then
+            local refuse = getText("IGUI_Phrase_npc_careful_sex") or "Not now, sorry."
+            say(refuse)
+            return refuse, "answered"
+        end
+    end
+
     -- Male/male is refused with the same-sex line (F/F is allowed, slow sex only).
     if type(player.isFemale) == "function" and type(shell.isFemale) == "function"
             and not player:isFemale() and not shell:isFemale() then
@@ -447,6 +535,13 @@ end
 local function offerSexGate(ctx, def)
     if type(ctx) ~= "table" or ctx.shell == nil or ctx.player == nil then return false, "none" end
     if Compat.isCorpse(ctx.shell) then return false, "dead" end
+    -- u4: hostile factions never see the row (FT.gate also refuses, this is belt+braces).
+    local root = _G.ProjectALife
+    local talk = type(root) == "table" and root.Talk or nil
+    if type(talk) == "table" and type(talk.stance) == "function" and type(ctx.record) == "table" then
+        local okS, stance = pcall(talk.stance, ctx.record, ctx.player)
+        if okS and stance == "hostile" then return false, "stance" end
+    end
     return true
 end
 
@@ -474,28 +569,26 @@ function Compat.registerTalkIntent()
             impact   = impact,
             tab      = "Personal",
             priority = 40,
+            stances  = { friendly = true, neutral = true, careful = true },
             gate     = offerSexGate,
             handler  = offerSexHandler,
         })
         hookRegistered = ok and registered == true
     end
 
-    -- Also keep the plain intent with its show() filter: the classic talk menu
-    -- and non-pool UI2 modes render offered() rows directly. In pooled UI2 the
-    -- duplicate is discarded and the hook row is injected instead.
-    local ok = pcall(intents.addChoice, {
-        id    = Compat.OFFER_SEX_ID,
-        text  = text,
-        words = "want to have sex",
-        topic = "Personal",
-        show  = showForOppositeSex,
-        tone  = hookRegistered and "warm" or nil,
-        f2    = hookRegistered and true or nil,
-        hook  = hookRegistered and true or nil,
-    })
-    if not ok and hookRegistered then
-        Compat.lastOfferHandler = offerSexHandler
-        return true
+    -- u4 (A-Life 1.5.6): Hook.register already inserted the intent with show=Hook.never.
+    -- Intents.addChoice REPLACES a same-id row (ALifeTalkIntents.lua:451), so a second
+    -- call with a live show() resurrects the row in the classic menu next to the hook
+    -- injection -> duplicate "Ask for sex". Plain intent only when the hook API is absent.
+    local ok = true
+    if not hookRegistered then
+        ok = pcall(intents.addChoice, {
+            id    = Compat.OFFER_SEX_ID,
+            text  = text,
+            words = "want to have sex",
+            topic = "Personal",
+            show  = showForOppositeSex,
+        })
     end
     Compat.lastOfferHandler = offerSexHandler
     return ok or hookRegistered
