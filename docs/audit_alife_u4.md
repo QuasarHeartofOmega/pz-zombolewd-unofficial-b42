@@ -3,14 +3,23 @@
 Источник: файлы A-Life, присланные мейнтейнером (Talk, TalkIntents, TalkMenu, Relations,
 Reputation, FactionShare, CustomFactions, Catalog, CatalogParser, Animations,
 AnimationClient, ProfileHydrator, Brain, Executor, Movement, Speech, StatusStore,
-CustomFactionClient, Watchdog). Версия A-Life не зафиксирована (mod.info не прислан).
+CustomFactionClient, Watchdog). Версия A-Life на момент этой записи не зафиксирована
+(mod.info не прислан) → зафиксирована позже, 3-й партией: **ProjectALifeNPCs v1.0.0** (см. шапку).
 Код ZomboLewd не менялся; это заметка к плану u4.
 
 **Обновление 2026-12-30 (вторая партия файлов, досланы):** Server — `ALifeShellAdapter`,
 `ALifeReputation`; Shared — `ALifeSpeech`, `ALifeShellSimulation`; Client — `ALifeDebugSpawner`.
 Эти файлы закрывают вопрос «кто пишет `ProjectALifeOwned`» (§4, п.2) и дают новые
 поверхности для u4 (§5). Версия по-прежнему не зафиксирована: `42/mod.info` — это ZomboLewd,
-`mod.info` Project A-Life (`ProjectALifeNPCs`) не пришёл.
+`mod.info` Project A-Life (`ProjectALifeNPCs`) не пришёл. *(Закрыто 3-й партией: v1.0.0 — см. ниже.)*
+
+**Обновление 2026-12-30 (третья партия, дослана):** Server — `ALifeSpawnService`, `ALifeTalk`,
+`ALifeRelations`; Shared — `ALifeDeathInventory`, `ALifeNativeBrainGuard`, `ALifeAnimations`,
+`ALifeTalkIntents`. **Версия зафиксирована:** `ProjectALifeNPCs`, author **Vice**,
+**modversion 1.0.0**, `versionMin 42.20.0`. Партия закрывает почти все открытые вопросы §0/§6:
+карта точек расширения пересобрана по факту (§7), `ProjectALifeActor` нашёл автора (§5.1),
+`DeathInventory` снят с подозрения как источник трупа (§7.6). Единственный остаётся открытым —
+кто ставит `ProjectALifeCorpseOf` (не прислан; это Sim/Lifecycle-обработчик смерти, §8).
 
 ## 0. Главное: версия A-Life отличается от той, под которую писался compat u3
 - `TalkRowHook`, `TalkIntents.addChoice`, `Talk.choiceHandlers` ОТСУТСТВУЮТ →
@@ -33,12 +42,13 @@ CustomFactionClient, Watchdog). Версия A-Life не зафиксирова�
   → friendly|neutral|careful|hostile. record = `ActorRegistry.read(uid)`,
   uid = shell modData.ProjectALifeUID / переменная ALifeUID. Это НЕ IsoZombie.
   (Обновление: `ProjectALifeFactionId` пишет `ALifeShellAdapter.hydrateShell` — см. §4/§5.1;
-  кто ставит `ProjectALifeCorpseOf` при смерти — всё ещё не прислано, дослать DeathInventory.)
+  кто ставит `ProjectALifeCorpseOf` при смерти — `DeathInventory` получен и ИСКЛЮЧЁН (§7.6),
+  нужен не-присланный Sim/Lifecycle-обработчик смерти — см. §8.)
 - Приоритеты stance: hostileOverride → hostileToPlayerKeys → дефолт фракции → репутация →
   carefulPlayerKeys (настороженность ~5 мин) → tolerateUntil.
 - `Reputation.statusFor(player, shell)` принимает шелл напрямую (modData.ProjectALifeFactionId
-  или реестр по UID). Обновление: FactionId/Owned пишет `ALifeShellAdapter` (§4/§5.1);
-  кто ставит `ProjectALifeCorpseOf` — всё ещё не прислано (дослать DeathInventory/Sim-смерть).
+  или реестр по UID). Обновление: FactionId/Owned пишет `ALifeShellAdapter` (§4/§5.1); `DeathInventory`
+  получен и не пишет `CorpseOf` (§7.6) — источник трупа остаётся в не-присланном Sim/Lifecycle (§8).
 - Дефолт фракции: relations.player (suspicious→careful, allied→friendly), иначе spawn.friendly.
   Кастомные фракции по умолчанию hostile.
 - MP: записи только серверные (authoritative); клиент получает reputationSync → StatusStore
@@ -71,7 +81,9 @@ CustomFactionClient, Watchdog). Версия A-Life не зафиксирова�
 
 ## 4. Открытые вопросы / дослать
 
-- mod.info A-Life (`ProjectALifeNPCs`) — зафиксировать версию аудита; по-прежнему не прислан.
+- **ЗАКРЫТО (3-я партия):** mod.info A-Life получен — `ProjectALifeNPCs`, author **Vice**,
+  `modversion 1.0.0`, `versionMin 42.20.0`, `description` «Persistent, armed NPC factions for
+  Build 42.20». Версия аудита зафиксирована: **v1.0.0**.
 - **ЗАКРЫТО (вторая партия):** кто пишет `ProjectALifeOwned`/`ProjectALifeFactionId` — это
   `ALifeShellAdapter` (см. §5.1). `ShellAdapter.createShell` пишет `ProjectALifeOwned=true`
   (`ALifeShellAdapter.lua:104`) + `ProjectALifeUID/Generation/SpawnedAtMs/Conduct/Flashlight`
@@ -80,12 +92,13 @@ CustomFactionClient, Watchdog). Версия A-Life не зафиксирова�
   (:137–140) и admin-поля (`:143–150`). Вызывается серверным спавн-пайплайном (SpawnService/Sim,
   файл не прислан). Т.о. `ProjectALifeFactionId` берётся из записи актёра (`actor.factionId`),
   а не вычисляется на шелле.
-- **OPEN:** `ProjectALifeOwned` пишется только на живой шелл. Кто ставит `ProjectALifeCorpseOf`
-  и снимает `ProjectALifeOwned` при переходе в труп — в присланных файлах НЕТ. `ShellAdapter`
-  требует `ALifeDeathInventory` (`:6`) и зовёт `ProjectALife.DeathInventory.clear(shell)` в
-  `scrubShell` (`:194`), а в §1 (ProjectAlife.lua) коммент ZomboLewd говорит про
-  «Sim.markCorpse sets ProjectALifeCorpseOf» → **дослать `ALifeDeathInventory.lua`** (и/или
-  Sim-обработчик смерти) для corpse-гейтов ZomboLewd.
+- **OPEN (уточнён, 3-я партия):** `ProjectALifeOwned` пишется только на живой шелл
+  (`ShellAdapter.createShell:104` + `NativeBrainGuard.markOwned:324`). `ALifeDeathInventory.lua`
+  **получен и ИСКЛЮЧЁН** как источник трупа: он лишь хранит предметы для дропа при смерти
+  (`pending`/`add`/`restore`/`put`) и `clear(shell)`, **не** трогает `ProjectALifeCorpseOf` и
+  **не** снимает `ProjectALifeOwned`. `ProjectALifeCorpseOf` не пишется НИ в одном из 12 присланных
+  файлов (grep = NONE). Значит «Sim.markCorpse» из комментария ZomboLewd живёт в **не присланном
+  Sim/Lifecycle-обработчике смерти** → дослать его (§8, п.1).
 - ALifeSpeech.authoritative подтверждён (server/SP true, чистый клиент false,
   `ALifeSpeech.lua:66`); клиентский stance в меню берётся из status-пейлоада (StatusStore),
   а не из живого `Reputation`-стора (тот серверный) — сверить при реализации.
@@ -98,8 +111,12 @@ CustomFactionClient, Watchdog). Версия A-Life не зафиксирова�
   (useless/canWalk/false-dead/reanimate off, `setTarget(nil)`) → запись modData/переменных
   (`:99–113`) → `NativeBrainGuard.track` (:120). Если track упал — шелл удаляется из мира.
   **u4-релевантно:** `NativeBrainGuard` = то, что не даёт нативному мозгу двигать шелл; наш
-  удержанный шелл проходит через `track`. Файл не прислан → **дослать `ALifeNativeBrainGuard.lua`**
-  (проверить, защищает ли track удержанное состояние и снимает ли его scrubShell/untrack).
+  удержанный шелл проходит через `track`. **Закрыто (3-я партия):** `track` (`:1362`) ставит
+  `Guard.owned[shell]=true` и зовёт `markOwned` (`:321`), которая пишет `ProjectALifeOwned`
+  **и** `ProjectALifeActor` (`:324–325`) + переменные `ALife/ALifeActor`. Т.е. `ProjectALifeActor`
+  (который читает `Reputation.owned`) пишет именно **NativeBrainGuard**, а не ShellAdapter.
+  `track` отказывает на grappled-corpse (`Sim.grappledCorpse`, `:1365`); `Guard.apply` (`:481`)
+  крутится пер-кадр и форсит флаги (useless/NoTeeth/…) — это и есть «нативный watchdog» (§7.2).
 - `scrubShell` (`:164`) **стирает ВСЕ modData-ключи с префиксом `ProjectALife`** (`:201`,
   `sub(key,1,12)=="ProjectALife"`) и фикс. список `ALife*` переменных (`:210–213`). Наши
   lease-поля `ProjectALifeDragUntilMs/ProjectALifeGroundRecoveryUntilMs/ProjectALifeDownedUntilMs`
@@ -176,7 +193,10 @@ CustomFactionClient, Watchdog). Версия A-Life не зафиксирова�
   Для u4: удержанные ZomboLewd шеллы = не-admin, поэтому защита Tie.lua (isSubdued/AnimInProgress)
   обязательна; админ-спавн инвулнерабл ломает некро/убийство (health-гейт сцены).
 
-## 6. Обновлённый список «дослать» (приоритет для u4)
+## 6. Обновлённый список «дослать» (приоритет для u4) — СТАТУСЫ по 3-й партии
+> После третьей партии закрыты: **1-частично** (DeathInventory получен, но источник трупа НЕ он →
+> всё ещё нужен Sim), **2 ✓**, **3 ✓**, **5 ✓** (SpawnService.dehydrate найден), **6 ✓** (v1.0.0),
+> **7 ✓** (Talk/TalkIntents/Relations получены). Детали — §7/§8. Ниже — исторический список.
 1. `ALifeDeathInventory.lua` (+ Sim-обработчик смерти/markCorpse) — источник `ProjectALifeCorpseOf`,
    снимает ли `ProjectALifeOwned`, где живёт corpse. ( corpse-гейты ZomboLewd, §3/§4.)
 2. `ALifeNativeBrainGuard.lua` — что защищает `track` на удержанном шелле; снимает ли scrubShell.
@@ -190,3 +210,115 @@ CustomFactionClient, Watchdog). Версия A-Life не зафиксирова�
 7. Гейт-модули диалога для u4-интеграции (§2): `ALifeTalk`, `ALifeTalkIntents`, `ALifeRelations`,
    `ALifeTalkMenu`(клиент) — подтвердить, что `stance/playerStance/choose/choiceReply` живы в
    этой сборке (в §0 TalkRowHook/`TalkIntents.addChoice`/`Talk.choiceHandlers` объявлены мёртвыми).
+
+## 7. Карта точек расширения Project A-Life v1.0.0 (по факту, 3-я партия)
+
+Это сводка «что реально живёт / что мертво» — заменяет предположения §0. Строки — из присланных файлов.
+
+### 7.1 Аренда (lease) — что читается в v1.0.0
+| ключ (modData) | кто читает | эффект | статус для u4 |
+|---|---|---|---|
+| `ProjectALifeDragUntilMs` | **НИКТО** (grep по всем 12 файлам = NONE) | — | **мёртв**. Комментарий ZomboLewd в `ProjectAlife.lua` («apply/clear refuse while DragUntilMs, ALifeAnimations.lua:572-576/1653/1698») для v1.0.0 **ЛОЖЬ**. |
+| `ProjectALifeGroundRecoveryUntilMs` | `Animations.blocksLocomotion` (`:809`), конфликтует с `NativeBrainGuard.beginGetUp` (`:453`) | park шелла; снимает cancelForCombat/Locomotion | **жив, но хрупок**: `beginGetUp` перезаписывает его коротким `now+groundGetUpMs(1100мс)` (`:43/:453`) при попытке встать → длинный ZL-lease усекается; `scrubShell` стирает (§5.1). |
+| `ProjectALifeDownedUntilMs` | `NativeBrainGuard.heldDown` (`:166`) (+ Executor/Movement из §0) | не даёт нативному watchdog поставить шелл | **жив**, но тоже под `ProjectALife`-wipe. |
+- Единственный по-настоящему работающий в v1.0.0 «hold» = GroundRecovery+Downed, и **оба**
+  затираются `ShellAdapter.scrubShell` (:201) и усекаются собственным кодом A-Life. → выводов
+  §0 не меняем, но теперь с точными строками: **оборачивать `Animations.apply/clear` и
+  `NativeBrainGuard.apply` напрямую** (см. §8).
+
+### 7.2 Animations (Shared) — как затирается sex-bump
+- `ownsAnimation` (`:788`): истинно только если есть `Animations.current/active[shell]` или
+  переменная `ALifeGesture` или bump с префиксом `ALife` (`:792`). Чужой bump (ZL) → false.
+- `recoverPosture` (`:822`) безусловно `setBumpType("")` (`:825`).
+- `Animations.apply` (`:1074`) **всегда** дерёт `recoverPosture` (`:1097`/`:1100`) и затем
+  `setBumpType(preset.bumpType)` (`:1104`) — чужой bump перезаписывается.
+- `Animations.clear` (`:1051`) всегда `recoverPosture` (`:1062`) + `setBumpDone(true)` (`:1063`).
+- `Animations.cancelForCombat` (`:1184`)/`cancelForLocomotion` (`:1198`) **возвращают false, если
+  `blocksLocomotion(shell)`** (`:1185/:1200`) → вот где park-lease реально защищает от сброса.
+- ВЫВОД: без собственной обёртки `apply/clear/NativeBrainGuard.apply` сцена ZomboLewd на живом
+  NPC в v1.0.0 **гарантированно сбрасывается**; re-арм по `BumpDone` (u3) — пинг-понг (§0).
+
+### 7.3 NativeBrainGuard (Shared) = настоящий «Fence»
+- Модуля `ProjectALife.AIFence` **НЕТ** (grep = NO AIFence module). Fence-логика живёт здесь:
+  `exitStandingReaction` (`:110`), `cutsReaction` (`:126`), `bumpOrphaned` (`:139`), `heldDown`
+  (`:164`), `faceAimPoint` (`:187`), `apply` (`:481`), `track/untrack/isTracked` (`:1362/1375/1397`).
+- **u4-фикс (конкретика к §0):** `Compat.installFenceHooks` в ZomboLewd хукаит `root.AIFence.apply`
+  → это **no-op** (такого поля нет). Правильная цель — `ProjectALife.NativeBrainGuard.apply`:
+  пропускать пер-кадр `Guard.apply` для шеллов в `Compat._held` (тот же паттерн). Плюс снять
+  `heldDown`-помеху: он читает `ProjectALifeDownedUntilMs` — для «не вставать» держим Downed-lease.
+- `track` (`:1362`) ставит owned/actor и делает `Guard.apply`; `untrack` (`:1375`) чистит
+  `ShellSimulation.applied`, Campfires-защиту и кучу пер-шелл таблиц, **bump не восстанавливает**.
+
+### 7.4 Talk (Server) — consent-гейт ЖИВОЙ, регистрация мёртвая
+- **Живое:** `Talk.stance(record, player)` (`:109`, pcall `Relations.playerStance`, allied→friendly,
+  дефолт neutral); `Talk.choose` (`:702`); `Talk.choiceReply` (`:684`); `Talk.lineOfSight` (`:692`);
+  `Talk.handleClientCommand` (`:763`) роутит `talkChoose`→`Talk.choose`. Это **подтверждает §2-план
+  (б)**: обёртка `Talk.choose` — рабочая точка; `Talk.choiceHandlers`/`TalkRowHook` для ZL-ид не нужны.
+- **Гейты `choose` (по коду, = §2 «≤6 тайлов, LOS, не в бою, stance≠hostile, rate-limit 800мс»):**
+  `Speech.authoritative()`; `listeners(player,6)` (`:707`, mateRadius 6); `lineOfSight` (`:722`);
+  `inCombat`→"busy" (`:724`); `stance=="hostile"`→"hostile" (`:725`); `choice.friendly and
+  stance~=friendly`→"not_friendly" (`:726`); `choice.answer and pending==nil`→"no_question" (`:728`);
+  rate-limit `commandIntervalMs.talkChoose=800` (`:681`, гейт `:770`). Ответ `talkResult
+  {uid,ok,reason,text,pending,stance}` (`:733/:686`) — форма из §2 подтверждена дословно.
+- **Мёртвое (подтверждено §0):** в `ALifeTalk.lua` нет `TalkRowHook` и нет таблицы
+  `Talk.choiceHandlers`; `Intents.addChoice` нет (см. 7.5). → оба серверных `register()` и клиентский
+  `Compat.registerTalkIntent()` в v1.0.0 **no-op**; сцена не стартует, строка не появляется.
+- `Talk.choose` для чужого id уходит в общий `Talk.respond` → **у ZL нет своего хендлера**; сцену
+  обязан запускать наш wrapper `Talk.choose` до вызова оригинала (ветка id==ZLW_OFFER_SEX).
+
+### 7.5 TalkIntents (Shared)
+- `Intents.choices` — **статический** литерал (`:~130+`), функции `addChoice` **нет**. → §2-план (а)
+  «shared-файл ZomboLewd вставляет строку в `Intents.choices`» — **единственный** способ добавить
+  ряд (таблица общая клиент/сервер). Флаги ряда, которые уважает `choose`: `id`, `words`, `topic`,
+  `friendly`, `answer`, `hidden`. `JOIN_REQUEST.friendly=true` (`~`) → эталон friendly-гейта (§1).
+- pending-механизм (§1 «careful — только явное YES»): NPC ждёт ответ, если его реплика заканчивается
+  на «?» (`Talk.awaitAnswer:313` ставит `pending="GENERIC"`), дальше работают `answer`-ряды YES/NO
+  (`Intents.choices` id YES/NO, `Talk.choose:728` без pending → "no_question").
+
+### 7.6 Relations / SpawnService / DeathInventory (Server, Shared)
+- `Relations.playerStance` (`:~175`) приоритеты = §1 дословно: hostileOverride(true)→hostileToPlayerKeys
+  →spawnStance/дефолт фракции→`Reputation.statusFor`→carefulPlayerKeys(`wariness=300000`≈5мин)
+  →tolerateUntil; финальный hostileOverride(true). `hostileToPlayer` даёт **ложное false во время
+  robbery-перемирия** (`memory.robberyTruce[key]`) → гейт консента держать на `playerStance`/`stance`
+  (§1-нюанс подтверждён). `Relations.provoke` (`:~215`) — только registry-записи (игрока нет) → §1 верен.
+- `SpawnService` (`Server`): **`SpawnService.dehydrate(uid,reason)` существует** → хук Tie.lua легален.
+  `dehydrate` отказывает admin-persistent (`actor_persistent`, `:~adminPersistent`) если reason не
+  forced (`admin_purge`/`scene_atomic_rollback`). `request()` вызывает `adapters.createShell`+
+  `hydrateShell` (=ShellAdapter) → **это и есть серверный вызывающий спавн-пайплайн** (§4/§5.1 закрыт).
+  `dehydrate`→`cleanupShell`→`scrubShell` (§5.1): при уходе игрока живой шелл сносится; для tied/in-scene
+  обязателен отказ через Tie.lua (`isSubdued`/`AnimInProgress`). `forcedDehydrate` обходит защиту →
+  u4 должен ретаращить lease/перепривязку после `scene_atomic_rollback`.
+- `DeathInventory` (`Shared`): только `pending`-инвентарь для дропа при смерти (weak `__mode="k"`,
+  uid+generation валидация в `add/restore`), спец-логика `Food:updateAge(false)` на сервере.
+  **Не** пишет `ProjectALifeCorpseOf`. → corpse-источник остался в не-присланном Sim/Lifecycle.
+
+## 8. Финальные u4-действия (v1.0.0) и что ещё дослать
+**Что сделать в ZomboLewd (evidence-backed):**
+1. **Consent/меню:** shared-файл добавляет ряд `{id="ZLW_OFFER_SEX", topic=..., words=..., friendly?}`
+   прямо в `ProjectALife.TalkIntents.choices` (addChoice/TalkRowHook нет). Сервер: обернуть
+   `ProjectALife.Talk.choose` — для нашего id: `Talk.stance` (hostile → отказать; careful →
+   pending YES/NO) → `StartSceneWith` → `Talk.choiceReply{uid,ok,reason,text,pending,stance}`;
+   чужие id → оригинал. Не полагаться на `Talk.choiceHandlers`/`TalkRowHook`/`Speech.alive`/`AIFence`.
+2. **Удержание живого NPC:** обернуть `Animations.apply`+`Animations.clear` **и**
+   `NativeBrainGuard.apply` для шеллов из `Compat._held` (паттерн текущего Fence-хука, но по
+   правильному имени). Держать `ProjectALifeGroundRecoveryUntilMs`(park)+`ProjectALifeDownedUntilMs`
+   (не вставать) и **переустанавливать их после `scrubShell`/`beginGetUp`** (оба их затирают/секут);
+   ключ привязки — uid+generation, не Lua-объект шелла (`recoverShell` меняет объект).
+3. **MP-безопасность:** `serverHealthScale=0.06` (~3HP) → в некро/drain сцене на MP не наносить
+   урон NPC (или гейтить по `Sim.maximumFor`); учесть, что `SpawnService.retire`/`dehydrate` могут
+   снести тело даже в сцене → corpse-гейт (`ProjectALifeCorpseOf`/grapple) + Tie.lua-отказ.
+4. **Репутация принуждения:** серверный `Reputation.onPlayerProvoked/onPlayerDamagedActor`
+   (`careful`→hostile на 24ч; `friendly/neutral`→hostile). Allied-фракция НЕ эскалирует (§5.2).
+
+**Что всё ещё дослать (единственный незакрытый факт):**
+- **Sim/Lifecycle-обработчик смерти NPC** (то, что ZL-коммент зовёт «Sim.markCorpse») — кто ставит
+  `ProjectALifeCorpseOf` и снимает `ProjectALifeOwned`/`ProjectALifeActor`. Нужны точные условия,
+  чтобы u4-детект «мёртвое/ожившее тело» совпадал с A-Life (сейчас держится только на
+  isDead/isFakeDead/isReanimatedForGrappleOnly/CorpseOf-чтениях). Вероятные имена: `ALifeSim.lua`,
+  `ALifeLifecycle.lua`, `ALifeDeath*.lua`. Это последний §8-пункт; остальной аудит закрыт на v1.0.0.
+
+**Итог:** аудит API под u4 завершён по всем 13 присланным модулям + `mod.info` (v1.0.0). Главный
+пересмотр: в v1.0.0 из трёх «аренд» u3 живёт только park/downed (и то затирается), а drag-аренда и
+все talk-точки расширения (`TalkRowHook`/`addChoice`/`choiceHandlers`) **мертвы** — рабочая схема u4
+= прямая вставка ряда в `Intents.choices` + обёртки `Talk.choose`/`Animations.apply/clear`/
+`NativeBrainGuard.apply`.
