@@ -312,4 +312,149 @@ Known limitations (обязательно указать в релизе, пок
   исполняет ту же последовательность), reach-гейт сцены (AnimationHandler.Play),
   Kill-не-becomeCorpse, меню по isSubdued, фиксы части 1 (1–3) не трогались.
 
-## Часть 3 (проблемы 9–10, релиз) — заполняет часть 3
+## Часть 3 (проблемы 5–10, релиз) — выполнена кодом, живьём НЕ проверялась
+
+Изменённые файлы части 3: `CL/ZLSexPlay.lua`, `SH/ZomboLewdZombieHandler.lua`,
+`CL/ContextMenu/ZLRapeZombie.lua`, `CL/Input/ZomboLewdKeyHandler.lua`,
+`SV/ZomboLewdServerCommands.lua`, `client/ModOptionsZomboLewd.lua`,
+`SH/ZLCompat.lua` (только бамп `PATCH`), `42/PATCH_VERSION.txt`,
+`Translate/{EN,RU}/ContextMenu.json`, `Translate/{EN,RU}/IG_UI.json`,
+`CHANGELOG.md`, `docs/RELEASING.md`, `docs/audit_alife_u4.md`, `tests/u7_test.lua`,
+этот файл. Фиксы частей 1–2 не переделывались; архитектура части 2 не трогалась —
+всё новое идёт через `ZLCore`/`ZLCompat` и готовые помощники `ZomboLewdZombieHandler`.
+
+### 5 [баг оригинала] Труп теряет внешность и «одевается» — ИСПРАВЛЕНО (код)
+`CL/ZLSexPlay.lua`, `SH/ZomboLewdZombieHandler.lua`:
+- a) 513: `appearanceSnap = ZombieHandler.CaptureAppearance(zombie)` ДО
+  `pcall(zombie.reanimate, zombie)`; сразу после oживления и сбора флагов
+  (`RestoreAppearance, zombie, appearanceSnap`) снимок применяется к новому телу;
+  в разборе сцены (294) он применяется ещё раз — ПЕРЕД превращением обратно в труп.
+  Новый публичный вход в ту же инфраструктуру: `ZombieHandler.CaptureAppearance`
+  (SH:377) — обёртка над существующим `_captureAppearance` (pcall, nil при отказе).
+  Внутри `_restoreAppearance` пол ставится первым (`setFemaleEtc`), поэтому
+  пересбор модели не затирает кожа/волосы/визуалы — это уже было в оригинале.
+- b) `Cbox_ZUndress` больше не ограничен живыми шеллами: в `Start` ветка для
+  `necro` тоже зовёт `ClothHandler.UndressZombie(targetZombie, zOpt)`; одежда
+  возвращается тем же снимком (`_restoreClothes` пересобирает itemVisuals и
+  `worn:setFromItemVisuals`), если набор типов разошёлся.
+- ВНИМАТЕЛЬНО: `ZombieHandler.RestoreInventory` намеренно НЕ вызывается — он
+  аддитивен (`inv:AddItem` по списку типов) и задуплил бы лут оживлённого тела.
+  Это тот же пункт «дюп предметов при восстановлении», возвращённый в Deferred.
+- Возврат трупа после сцены (`reanimatedCorpse` -> setFakeDead+Kill) не менялся;
+  снимок передаётся в раннер 7-м параметром (`consensual, appearanceSnap)`), то есть
+  не теряется между `playWithZombie` и разбором сцены.
+- НЕ сделано (осознанно): ранние выходы `playWithZombie` ПОСЛЕ успешного
+  reanimate (нет подходящих анимаций и т.п.) по-прежнему оставляют тело
+  оживлённым — это оригинальное поведение и другой дефект, вне 5–8.
+
+### 6 [баг оригинала] Далёкая цель раздевается при отказе — ИСПРАВЛЕНО (код)
+`CL/ZLSexPlay.lua`, `runZombieScene`: выбран ПРЕДПОЧТЁННЫЙ вариант — все
+побочные эффекты на цели перенесены в callback `Start` (после успешного
+`AnimationHandler.Play`), один владелец порядка:
+- 240 `local function setupTarget()` — аренда `Compat.hold`, `ZombieHandler.Subdue`
+  (-> `ForceSubdue` -> первое раздевание), снятие knocked-down, некро-подготовка,
+  `update()`/`stopAll()`; порядок внутри — ровно прежний (u3 «сказал серверу ДО
+  касания серверного тела» сохранён), изменилась только точка исполнения;
+- вызов — 380 (`scene.started = true`, затем `setupTarget()`), то есть в том же тике,
+  где `ISAnimationAction:start()` ставит bump партнёра (см. 7a);
+- reach-гейт НЕ дублировался: единственный гейт дистанции сцены остаётся
+  `AnimationHandler.Play` (живьём подтверждённый `ZLCompat.reach`/1.5), а
+  командный гейт `ZLCompat.inReach` уже стоит внутри `ZLCore.subdue/release` —
+  третьей копии нет;
+- разбор при отказе (`if not ok then cleanup(...) end`) теперь откатывает только
+  применённое: цель не раздета, не связана, не releaseнута; `NecroEnd` шлётся
+  только если `NecroStart` реально запрашивался (`scene.necroLease`).
+
+### 7 [баг оригинала] Вставание перед сценой + гонка двойного E — ИСПРАВЛЕНО (код)
+- a) `setAlwaysKnockedDown(false)`/`setKnockedDown(false)` убраны из подготовки и
+  исполняются в `setupTarget()` внутри `Start` — в том же тике, в котором
+  `ISAnimationAction:start()` (сразу после `callbacks.Start`) ставит bump цели.
+  Разрыв «сняли knocked-down -> цели не стало» закрыт; alternative «держать цель
+  лежачей всю сцену» НЕ выбрана, т.к. лежачее состояние глушит bump-анимацию.
+- b) busy-латч (`CL/ZLSexPlay.lua` 218 `if not latchScene(player, scene) then
+  return false end`) берётся СИНХРОННО при входе в раннер, до постановки действия
+  в очередь; снимается только владельцем (`unlatchScene` в разборе, `abort()`
+  для «залочено, но не стартовало»). У таблицы `activeSexScenes` теперь один
+  писатель: `latchScene`/`unlatchScene`, а `markBusy`/`clearBusy` делегируют им.
+- `AnimInProgress=true` ставится ПОСЛЕ `setupTarget()` — иначе некро-блок,
+  сбрасывающий флаг, обнулил бы его и выключил re-assert bump'а (u3) на всю сцену.
+- `playWithRemote` (MP player-player) не тронут: другой транспорт, живьём не
+  проверялся, менять порядок без необходимости нельзя.
+
+### 8 [баг оригинала] Нет «Развязать»; верёвка не возвращается — ИСПРАВЛЕНО (код)
+- Пункт меню: `CL/ContextMenu/ZLRapeZombie.lua:92` (`ContextMenu_Untie`,
+  EN «Untie - Target» / RU «Развязать цель»), строится по общему признаку
+  `ZombieHandler.IsTied` (SH:639, переменная ИЛИ modData-зеркало MP) и ДО
+  same-sex проверки (развязывать может кто угодно).
+- SP: `ZombieHandler.Release(zombie, { untie = true })` -> общий `ZLCore.release`
+  (гейт `ZLCompat.inReach`, `COMMAND_REACH=3`) -> `ForceRelease` -> `TakeRopeFrom`.
+- MP: та же команда `Release` несёт `untie=true`; изъятие исполняет сервер
+  (`SV/ZomboLewdServerCommands.lua:41-46`), клиент только отправляет команду —
+  дюпа нет. Возврат верёвки реализован ОДИН раз: `ZombieHandler.TakeRopeFrom`
+  (SH:390), ищем ровно `ROPE_TYPE` («Base.Rope»), ровно один предмет.
+- `ZombieHandler.Release` теперь возвращает булев результат (отказ = вне
+  командной дистанции) -> видимый отказ `IGUI_Phrase_out_of_reach`.
+- НЕ ЛОМАТЬ: `ForceRelease` (и клиентское зеркало `ZomboLewdClientCommands`)
+  по-прежнему НЕ трогают предметы — иначе MP-клиент дублировал бы верёвку;
+  путь «килл -> верёвка остаётся лутом в трупе» не изменён (изъятие только при
+  явном развязывании), `mayFeed`/`mayDrain` не тронуты.
+
+### 9 [дизайн] E связывает без верёвки — ДОБАВЛЕНА ОПЦИЯ, дефолт НЕ изменён
+- `box_RequireRopeForScene` (tickbox, default **false**) + EN/RU подпись и
+  tooltip; гейт — в `CL/Input/ZomboLewdKeyHandler.lua:105` (`refuseNeedRope`)
+  ТОЛЬКО в ветке живого A-Life NPC, т.е. ровно там, где E впервые связывает
+  цель; уже связанная цель не гейтится (`ZLSexPlay.sceneRopeMissing`).
+- Отказ видимый (`IGUI_Phrase_need_rope`), сцена не стартует, ничего не меняется.
+- Верёвка ТРЕБУЕТСЯ, но не тратится: трата/баланс — решение автора оригинала;
+  связывание кладёт верёвку на цель (`_ensureRope`), «Развязать» её возвращает.
+- Ветка «лежащий зомби -> связать» (уже тратит верёвку через `subdueWithRope`)
+  не менялась; consensual-путь из диалога (startLocalScene) тоже не гейтится —
+  добровольная сцена не «бесплатное связывание».
+
+### 10 Документация — СДЕЛАНО
+- `CHANGELOG.md`: новая секция `## 4.0.0-u7 (Beta)` над u6 с секциями Fixed /
+  Added / Architecture / Corrections to u3/u4/u6 / Known limitations /
+  Deferred-Won't fix; из [Unreleased] убран пункт «выпустить v4.0.0-u1»
+  (выпущено шесть релизов). Формулировки частей 1–2 взяты из этого handoff.
+- `docs/audit_alife_u4.md`: блок «RE-CHECK u7» — A5 (радиус выбора цели),
+  A7 («consistent» подтверждено, «no change» пересмотрено, с доказательством по
+  `MAX_RESTORE`), A9 (эскалация была только серверной).
+- `docs/RELEASING.md`: смоук-чек-лист дополнен пунктами 12–23 (регрессии u7:
+  строка у нейтрала, нет джиттера, меню по всему телу, эскалация SP, внешность
+  трупа, двойное E, отказ по дистанции без раздевания, «Развязать» + верёвка,
+  опция 9) и паритетными кейсами 21–23 из 11 (SP hold-loop/release/drain,
+  два клиента + dedicated, guard на сервере).
+
+### Тесты части 3
+`tests/u7_test.lua` расширен разделом «Part 3 (problems 5-9)»: синхронный
+busy-latch (латч до `AnimationHandler.Play`, единственный писатель
+`activeSexScenes`, unlatch в разборе, abort до Start), порядок сайд-эффектов
+(hold/knockdown внутри `setupTarget`, вызов из `Start`, lite-teardown), снимок
+внешности (до/после reanimate, до Kill, передача в раннер, `UndressZombie` для
+некро), «Развязать»+верёвка (row, общий путь, один вызов `TakeRopeFrom`,
+серверная ветка MP), опция 9 (default off, гейт только новой связки) и наличие
+новых ключей перевода в EN и RU. Итого 87 утверждений в u7_test + 38 в
+`u7_parity_test.lua`; оба файла подключены в `.github/workflows/tests.yml`
+(записи «u7 unit tests» и «u7 SP/MP parity tests», без дублей). Оба файла —
+структурные/чистые проверки: они НЕ доказывают поведение в игре.
+Комплект по блоку ТЕСТЫ сверен: offset-разнос и радиус выбора цели (часть 1)
+есть, предикаты 11 (часть 2) есть, busy-latch (часть 3) добавлен.
+
+### НЕ ЛОМАТЬ — ревизия (код не изменён в этих местах)
+- `mayFeed`/`mayDrain`, `ZLCompat.reach`/`MAX_REACH`, `ZLCompat.claim`,
+  `pickNear`, `Kill` (не `becomeCorpse`) в complete/stop, меню по `isSubdued`,
+  reach-гейт с отказом и HaloText без телепорта — без изменений.
+- Фиксы частей 1–2 не трогались:безусловная регистрация talk-строки и OnTick-ретрай,
+  `DEFAULT_SPREAD`/deadzone 0.2/центр тайла, primary-квадрат+1.5, `ZLCore`,
+  предикаты `ZLCompat`, modData-маркеры, parity-тест — все соответствующие
+  строковые и функциональные ассерты по-прежнему проходят (CI).
+
+### Статус релиза u7 (шаг 0 и итог)
+- Шаг 0 выполнен: КРИТ 1–3 закрыты частью 1 (код), обязательные B и C из 11 + 4
+  закрыты частью 2 (A+B+C; D запрещена и не применялась), `u7_parity_test` зелёный
+  на HEAD до пуша части 3 (run 52861311272 success).
+- Версии: `42/PATCH_VERSION.txt` = `ZLCompat.PATCH` = `4.0.0-u7`.
+- Тег: `v4.0.0-u7` (prerelease, latest=false), архив
+  `dist/ZomboLewd_b42-4.0.0-u7.zip` через `tools/make_patch_zip.sh`.
+- Релиз: https://github.com/QuasarHeartofOmega/pz-zombolewd-unofficial-b42/releases/tag/v4.0.0-u7
+- Канал — Beta. Не Stable: живой смоук (пункты 12–23) и живой MP ещё не сделаны.

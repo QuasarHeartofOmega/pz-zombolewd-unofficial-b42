@@ -74,15 +74,50 @@ function ZLSexPlay.isBusy(player)
     return false
 end
 
+--------------------------------------------------------------------------------
+-- u7 (problem 7b): the busy latch has ONE owner and is taken SYNCHRONOUSLY.
+-- Before u7 activeSexScenes[player] was written inside the animation's Start
+-- callback, i.e. only once the scene really began. Between entering the scene
+-- runner and Start (approach phase, waitToStart, queue delay) isBusy() stayed
+-- false, so a second E press started a competing scene and destroyed the first
+-- one. The latch is now taken when the runner is entered and released by the
+-- scene's own teardown, on every outcome (start, refusal, abort).
+--------------------------------------------------------------------------------
+
+--- Take the latch for `scene`. False when the player already owns a scene.
+local function latchScene(player, scene)
+    if player == nil or scene == nil then return false end
+    if activeSexScenes[player] ~= nil then return false end
+    activeSexScenes[player] = scene
+    return true
+end
+
+--- Release the latch, but only if `scene` is still its owner: a teardown of an
+-- old scene must never free a scene that started after it.
+local function unlatchScene(player, scene)
+    if activeSexScenes[player] == scene then activeSexScenes[player] = nil end
+end
+
 -- u2: single busy-state owner. The context menu used to keep its own table.
-function ZLSexPlay.markBusy(player, scene) activeSexScenes[player] = scene end
-function ZLSexPlay.clearBusy(player)       activeSexScenes[player] = nil   end
+-- u7 (7b): the public entry points delegate to the latch helpers above, so
+-- activeSexScenes has exactly one writer and one owner-aware unwriter.
+function ZLSexPlay.markBusy(player, scene) return latchScene(player, scene) end
+function ZLSexPlay.clearBusy(player, scene)
+    -- scene omitted = unconditional clear (kept for callers/tests without a scene
+    -- table); the scene runner always passes its own scene.
+    if scene == nil then activeSexScenes[player] = nil return end
+    unlatchScene(player, scene)
+end
 
 --- Stop an ongoing sex scene for a player (used by other modules/tests).
 function ZLSexPlay.abort(player)
     local scene = activeSexScenes[player]
     if scene and scene.action then
         scene.action:forceStop()
+    elseif scene and not scene.started then
+        -- u7 (7b): latched but never started -> no side effect touched the
+        -- target yet, so dropping the latch is the complete unwind.
+        unlatchScene(player, scene)
     end
 end
 
@@ -99,6 +134,24 @@ function ZLSexPlay.hasRope(player)
         end
     end
     return false
+end
+
+--- u7 (problem 9): ModOption «Требовать верёвку для E-сцены» (default OFF).
+-- True when the option is on, the scene would newly TIE the target (it is not
+-- subdued yet) and the player carries no rope. In the shipped original an E
+-- scene ties the target through runZombieScene -> Subdue without ever spending
+-- a rope (only the explicit "Subdue - Target" row does, via subdueWithRope), so
+-- this is a design question, not a regression: hence the default keeps the
+-- original behaviour and the balance decision stays with the original author.
+-- The rope is required, NOT consumed: the tie stores one rope on the target
+-- (_ensureRope) and the «Развязать» row hands exactly that one back.
+function ZLSexPlay.sceneRopeMissing(player, zombie)
+    if not getOptionValue("box_RequireRopeForScene", false) then return false end
+    if player == nil or zombie == nil then return false end
+    if zombie:getVariableBoolean("isSubdued") then return false end
+    local md = type(zombie.getModData) == "function" and zombie:getModData() or nil
+    if type(md) == "table" and md.isSubdued == true then return false end
+    return not ZLSexPlay.hasRope(player)
 end
 
 --- Consume one rope from the player and bind the zombie (shared by the
@@ -137,15 +190,41 @@ end
 -- is picked and every refusal has passed: hold lease, subdue, dressOnce,
 -- cleanup, MP scene relay. playWithZombie and playCustomWithZombie both use
 -- this single lifecycle (one busy-state owner, no duplicated cleanup).
-local function runZombieScene(player, targetZombie, selectedAnimation, necro, reanimatedCorpse, consensual)
+--
+-- u7 (problems 6 + 7) imposes two ordering rules here:
+--   * the busy latch is taken SYNCHRONOUSLY on entry (7b), before the animation
+--     is queued, so a second E press cannot start a competing scene;
+--   * every side effect on the TARGET (A-Life hold, Subdue -> ForceSubdue ->
+--     UndressZombie, the knocked-down clear, the necro setup) runs inside the
+--     Start callback (6). AnimationHandler.Play is the only owner of the order:
+--     it refuses an out-of-reach target (visible refusal, no teleport) BEFORE
+--     anything is applied, so a refused scene leaves the target clothed, tied
+--     (if it was tied) and unfrozen (7a: the knocked-down clear now happens in
+--     the same tick ISAnimationAction:start() arms the partner bump).
+-- @param appearanceSnap optional snapshot of ZombieHandler.CaptureAppearance
+--        (necro: taken from the body BEFORE reanimate, problem 5).
+local function runZombieScene(player, targetZombie, selectedAnimation, necro, reanimatedCorpse, consensual, appearanceSnap)
     local Compat = _G.ZomboLewdProjectAlife
-    -- u3: lease/subdue only after ALL refusals (same leak class fixed in u2 menus).
-    if not necro then
-        if Compat and type(Compat.hold) == "function" then Compat.hold(targetZombie) end
-        if not targetZombie:getVariableBoolean("isSubdued") then
-            ZombieHandler.Subdue(targetZombie, consensual)
-        end
+
+    local scene = {
+        target   = targetZombie,
+        action   = nil,
+        started  = false,   -- Start ran: the target was actually touched
+        relay    = false,   -- SceneStart was notified
+        necroLease = false, -- NecroStart was notified
+    }
+    -- u7 (7b): synchronous latch. A second entry for the same player is refused
+    -- before any side effect exists, so there is nothing to unwind here.
+    if not latchScene(player, scene) then return false end
+
+    -- u7 (problem 5): a necro scene must hand the body its own look back at the
+    -- end. The corpse case already carries a snapshot taken before reanimate();
+    -- a dead/fake-dead shell that was not reanimated gets one captured here,
+    -- while it is still untouched.
+    if necro and appearanceSnap == nil and type(ZombieHandler.CaptureAppearance) == "function" then
+        appearanceSnap = ZombieHandler.CaptureAppearance(targetZombie)
     end
+
     local WornedItems       = {}
     local dressed = false
     local function dressOnce()
@@ -156,32 +235,43 @@ local function runZombieScene(player, targetZombie, selectedAnimation, necro, re
         end
     end
 
-    -- Ensure the zombie is ground-level and clear any previous states
-    targetZombie:setAlwaysKnockedDown(false)
-    targetZombie:setKnockedDown(false)
+    --- u7 (6, 7a): the full target setup in the old pre-Play order, applied at
+    -- Start so a refused scene leaves the target untouched.
+    local function setupTarget()
+        -- u3: lease/subdue only after ALL refusals (same leak class fixed in u2 menus).
+        if not necro then
+            if Compat and type(Compat.hold) == "function" then Compat.hold(targetZombie) end
+            if not targetZombie:getVariableBoolean("isSubdued") then
+                ZombieHandler.Subdue(targetZombie, consensual)
+            end
+        end
 
-    if necro then
-        -- Dead bodies must not look "subdued" / be killed by the animation code:
-        -- the action ends with knockDown(false) and we restore the corpse state.
-        targetZombie:setVariable("isSubdued", false)
-        targetZombie:setVariable("MustDie", false)
-        targetZombie:setVariable("AnimInProgress", false)
-        targetZombie:setVariable("ZomboLewdNecroScene", true)
-        local tmd = type(targetZombie.getModData) == "function" and targetZombie:getModData() or nil
-        if type(tmd) == "table" then tmd.isSubdued = nil end
-        pcall(targetZombie.setUseless, targetZombie, true)
-        pcall(targetZombie.setFakeDead, targetZombie, false)
-        -- u3: tell the server BEFORE touching a server-owned body (MP vanish fix).
-        notifyScene("NecroStart", { id = targetZombie:getOnlineID() })
+        -- Ensure the zombie is ground-level and clear any previous states.
+        -- u7 (7a): same tick as the partner bump (ISAnimationAction:start()
+        -- arms it right after this callback) — the zombie can no longer stand
+        -- up in the window between the two.
+        targetZombie:setAlwaysKnockedDown(false)
+        targetZombie:setKnockedDown(false)
+
+        if necro then
+            -- Dead bodies must not look "subdued" / be killed by the animation code:
+            -- the action ends with knockDown(false) and we restore the corpse state.
+            targetZombie:setVariable("isSubdued", false)
+            targetZombie:setVariable("MustDie", false)
+            targetZombie:setVariable("AnimInProgress", false)
+            targetZombie:setVariable("ZomboLewdNecroScene", true)
+            local tmd = type(targetZombie.getModData) == "function" and targetZombie:getModData() or nil
+            if type(tmd) == "table" then tmd.isSubdued = nil end
+            pcall(targetZombie.setUseless, targetZombie, true)
+            pcall(targetZombie.setFakeDead, targetZombie, false)
+            -- u3: tell the server BEFORE touching a server-owned body (MP vanish fix).
+            scene.necroLease = true
+            notifyScene("NecroStart", { id = targetZombie:getOnlineID() })
+        end
+
+        targetZombie:update()
+        targetZombie:getEmitter():stopAll()
     end
-
-    targetZombie:update()
-    targetZombie:getEmitter():stopAll()
-
-    local scene = {
-        target   = targetZombie,
-        action   = nil,
-    }
 
     -- Какую анимацию крутит сам зомби (нужно серверу для зеркалирования
     -- сцены остальным игрокам в мультиплеере)
@@ -192,9 +282,17 @@ local function runZombieScene(player, targetZombie, selectedAnimation, necro, re
     if not necro and Compat and type(Compat.setSceneBump) == "function" then Compat.setSceneBump(targetZombie, zombieAnim) end
 
     local function cleanup(ply, zomb)
-        activeSexScenes[ply] = nil
+        unlatchScene(ply, scene)
         zomb:setVariable("AnimInProgress", false)
         if necro then
+            -- u7 (problem 5): put the body's own look back BEFORE it turns into a
+            -- corpse again. RestoreAppearance is the same infrastructure the
+            -- save/load restore uses (sex first via setFemaleEtc, then skin/hair/
+            -- body visuals/clothing visuals), so the corpse no longer keeps the
+            -- random reanimate outfit nor the clothes removed for the scene.
+            if appearanceSnap ~= nil and type(ZombieHandler.RestoreAppearance) == "function" then
+                pcall(ZombieHandler.RestoreAppearance, zomb, appearanceSnap)
+            end
             zomb:setVariable("isSubdued", false)
             zomb:setVariable("MustDie", false)
             zomb:setVariable("ZomboLewdNecroScene", false)
@@ -213,7 +311,20 @@ local function runZombieScene(player, targetZombie, selectedAnimation, necro, re
             else
                 pcall(zomb.setFakeDead, zomb, true)
             end
-            notifyScene("NecroEnd", { id = zomb:getOnlineID() })
+            -- u7 (6): only unwind a lease that was actually requested.
+            if scene.necroLease then
+                notifyScene("NecroEnd", { id = zomb:getOnlineID() })
+            end
+            return
+        end
+        if not scene.started then
+            -- u7 (problem 6): Play refused (out of reach / bad animation data) or
+            -- the queued action died before Start. The target was never held,
+            -- tied or undressed — unwinding the "scene was live" state here would
+            -- itself tie or release it. Only the relay marker can exist.
+            if scene.relay then
+                notifyScene("SceneEnd", { kind = "zombie", targetId = zomb:getOnlineID() })
+            end
             return
         end
         if Compat and type(Compat.endScene) == "function" then Compat.endScene(zomb) end
@@ -263,16 +374,34 @@ local function runZombieScene(player, targetZombie, selectedAnimation, necro, re
                 end
             end,
             Start = function(action)
-                activeSexScenes[player] = scene
+                -- u7 (7b): the busy latch was already taken when the runner was
+                -- entered; Start only marks the scene as live, which is what
+                -- authorises the full teardown in cleanup().
+                scene.started = true
+                -- u7 (6, 7a): A-Life hold, Subdue (-> ForceSubdue, first-time
+                -- undress), the knocked-down clear and the necro setup all happen
+                -- here — after Play accepted the scene, in the tick that arms the
+                -- partner bump. Order and side-effect sequence are unchanged.
+                setupTarget()
+                -- (after setupTarget on purpose: the necro block clears the flag,
+                -- exactly like it used to be cleared before Start set it)
                 targetZombie:setVariable("AnimInProgress", true)
                 if getOptionValue("box_SUndress", true) then
                     WornedItems = ClothHandler.Undress(player)
                 end
-                -- ForceSubdue undresses only on the FIRST subdue; after we re-dress
-                -- the NPC at the end of a scene it would stay clothed next time.
-                if not necro then
-                    local zOpt = getOptionValue("Cbox_ZUndress", 3)
-                    if zOpt and zOpt ~= 1 then
+                local zOpt = getOptionValue("Cbox_ZUndress", 3)
+                if zOpt and zOpt ~= 1 then
+                    if necro then
+                        -- u7 (problem 5b): Cbox_ZUndress only ever hit living A-Life
+                        -- shells — a reanimated corpse carries none of the A-Life
+                        -- modData marks, so the option was silently ignored for
+                        -- necrophilia and the body stayed fully dressed. Necro
+                        -- scenes honor it now; appearanceSnap re-applies the
+                        -- clothing visuals when the scene ends.
+                        ClothHandler.UndressZombie(targetZombie, zOpt)
+                    else
+                        -- ForceSubdue undresses only on the FIRST subdue; after we re-dress
+                        -- the NPC at the end of a scene it would stay clothed next time.
                         local zmd = type(targetZombie.getModData) == "function" and targetZombie:getModData() or nil
                         if type(zmd) == "table"
                                 and (zmd.ProjectALifeOwned == true or type(zmd.ProjectALifeUID) == "string") then
@@ -301,6 +430,7 @@ local function runZombieScene(player, targetZombie, selectedAnimation, necro, re
         -- Сервер ставит bump зомби авторитетно и рассылает SceneStart всем,
         -- чтобы каждый клиент отзеркалил анимацию (требование "MP: все видят")
         local sq = player:getSquare()
+        scene.relay = true
         notifyScene("SceneStart", {
             kind        = "zombie",
             targetId    = targetZombie:getOnlineID(),
@@ -364,9 +494,24 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro, consensual)
     -- A dead body (IsoDeadBody) cannot drive an animation itself: reanimate it
     -- temporarily and put it back as a corpse when the scene ends.
     local reanimatedCorpse = false
+    -- u7 (problem 5a): IsoDeadBody:reanimate() builds a brand-new IsoZombie with
+    -- a RANDOM look (own outfit, own sex, own skin/hair) — the body's appearance
+    -- was simply lost, and the "corpse got dressed" symptom is that same random
+    -- outfit. Take the shared appearance snapshot BEFORE reanimating and re-apply
+    -- it to the reanimated body (setFemaleEtc runs first inside RestoreAppearance,
+    -- so the model rebuild cannot wipe skin/hair/clothes afterwards). The snapshot
+    -- travels to the scene runner, which re-applies it when the body is turned
+    -- back into a corpse — so the look survives the whole scene.
+    -- ZombieHandler.RestoreInventory is deliberately NOT used: it is additive
+    -- (inv:AddItem per stored type) and would duplicate the loot the reanimated
+    -- body already carries. That is the known "item dupes on restore" limitation.
+    local appearanceSnap = nil
     if isDeadBody then
         if not necro then return false end
         if type(zombie.isAnimal) == "function" and zombie:isAnimal() then return false end
+        if type(ZombieHandler.CaptureAppearance) == "function" then
+            appearanceSnap = ZombieHandler.CaptureAppearance(zombie)
+        end
         local okR, reanimated = pcall(zombie.reanimate, zombie)
         if not okR or not reanimated then return false end
         zombie = reanimated
@@ -394,6 +539,9 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro, consensual)
         if type(zombie.clearVariable) == "function" then
             pcall(zombie.clearVariable, zombie, "ReanimateAnim")
             pcall(zombie.clearVariable, zombie, "BumpAnimFinished")
+        end
+        if appearanceSnap ~= nil and type(ZombieHandler.RestoreAppearance) == "function" then
+            pcall(ZombieHandler.RestoreAppearance, zombie, appearanceSnap)
         end
     end
     if not zombie or (type(zombie.isDead) == "function" and zombie:isDead()) then return false end
@@ -439,7 +587,7 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro, consensual)
     local randomIndex       = ZombRand(1, #availableAnimations + 1)
     local selectedAnimation = availableAnimations[randomIndex]
     if not selectedAnimation then return false end
-    return runZombieScene(player, targetZombie, selectedAnimation, necro, reanimatedCorpse, consensual)
+    return runZombieScene(player, targetZombie, selectedAnimation, necro, reanimatedCorpse, consensual, appearanceSnap)
 end
 
 --- u4: custom-animation zombie scene (merged from ZLRapeZombie). Same lifecycle

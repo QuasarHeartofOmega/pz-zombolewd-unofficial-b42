@@ -1,10 +1,28 @@
 local ZLSexPlay = require("ZomboLewd/ZLSexPlay")
+local ZombieHandler = require("ZomboLewd/ZomboLewdZombieHandler")
 --- Zombie and bandits nondefeat options
 local ListedPositions = { --- Add more if there will be more context menu options
     "Oral",
     "Intercourse",
     "Consent",
 }
+
+--- u7 (problem 8): untie the tied target and take its rope back.
+-- Release / ForceRelease existed but no UI row ever called them: a tied zombie or
+-- NPC could not be untied at all, and the rope _ensureRope put into its inventory
+-- stayed there. The release itself runs through the SHARED path
+-- (ZombieHandler.Release -> ZLCore.release: command reach gate + ForceRelease) --
+-- the same function the multiplayer server command calls, so the gates do not
+-- differ between the modes. Only the rope is moved by the authority: here in
+-- single-player, on the server in multiplayer, so an MP client can never dupe it.
+local function onUntie(worldObjects, contextMenu, player, zombie)
+    DebugLog.log("[ZomboLewd] /ZLRapeZombie.lua/onUntie")
+    if player == nil or zombie == nil then return end
+    if not ZombieHandler.IsTied(zombie) then return end
+    if not ZombieHandler.Release(zombie, { untie = true }) and HaloTextHelper then
+        HaloTextHelper.addBadText(player, getText("IGUI_Phrase_out_of_reach"))
+    end
+end
 
 -- u4: the custom-animation zombie scene body moved into
 -- ZLSexPlay.playCustomWithZombie (single busy-state owner, single lifecycle,
@@ -66,6 +84,19 @@ return function(ContextMenuClass, character, clickedZombie, context, worldObject
     local test_anim = "za_ontheground"
     local opts = PZAPI.ModOptions:getOptions("ZomboLewdFramework")
     if clickedZombie == nil then return end
+    -- u7 (problem 8): the untie row is gated on the tied state only — it has
+    -- nothing to do with the sex menu, so it must survive the same-sex check
+    -- below (a male player still has to be able to release his captive).
+    if ZombieHandler.IsTied(clickedZombie) then
+        context:addOption(
+            getText("ContextMenu_Untie"),
+            worldObjects,
+            onUntie,
+            ContextMenuClass,
+            character,
+            clickedZombie
+        )
+    end
     -- Same-sex pair: do not build the menu (no Say() at build time, see 7.9).
     if not character:isFemale() and not clickedZombie:isFemale() then
       return

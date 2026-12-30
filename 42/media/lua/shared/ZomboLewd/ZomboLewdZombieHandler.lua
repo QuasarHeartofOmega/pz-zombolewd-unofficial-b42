@@ -368,6 +368,54 @@ local function _clearSubdued(zombie)
 end
 ZombieHandler.ClearSubdued = _clearSubdued
 
+--- u7 (problem 5): публичный СНИМОК внешности — тот же плоский снимок, который
+-- персистентность использует для восстановления после загрузки (пол, кожа,
+-- волосы, body-визуалы, одежда, инвентарь). Нужен некро-сцене:
+-- IsoDeadBody:reanimate() создаёт НОВЫЙ зомби со СЛУЧАЙНЫМ видом, поэтому
+-- снимок обязан быть снят ДО reanimate и применён ПОСЛЕ.
+-- Возвращает nil, если движок отказался (бросать наружу не может).
+function ZombieHandler.CaptureAppearance(character)
+    if character == nil then return nil end
+    local ok, snap = pcall(_captureAppearance, character)
+    if ok and type(snap) == "table" then return snap end
+    return nil
+end
+
+--- u7 (problem 8): переложить ОДНУ верёвку (Base.Rope) из инвентаря цели в
+-- инвентарь игрока — то, чем «Развязать» возвращает верёвку, положенную
+-- _ensureRope при связывании. Вызывать ТОЛЬКО там, где мир авторитетен
+-- (одиночная игра / выделенный сервер): на MP-клиенте инвентарь зомби — зеркало,
+-- удаление предмета оттуда рассинхронизировало бы и задуплило его.
+-- Возвращает переданный предмет или nil.
+function ZombieHandler.TakeRopeFrom(zombie, player)
+    if zombie == nil or player == nil then return nil end
+    if type(zombie.getInventory) ~= "function" then return nil end
+    local inv = zombie:getInventory()
+    if inv == nil or type(inv.Remove) ~= "function" then return nil end
+    local rope = nil
+    local items = inv:getItems()
+    if items then
+        for i = 0, items:size() - 1 do
+            local it = items:get(i)
+            if it ~= nil and it:getFullType() == ROPE_TYPE then
+                rope = it
+                break
+            end
+        end
+    end
+    if rope == nil then return nil end
+    local target = type(player.getInventory) == "function" and player:getInventory() or nil
+    if target == nil then return nil end
+    if not inv:Remove(rope) then return nil end
+    if not target:AddItem(rope) then
+        -- цель не получила предмет обратно — пусть лучше останется у цели,
+        -- чем пропадёт (дюпа нет: предмет изъят, а не создан)
+        inv:AddItem(rope)
+        return nil
+    end
+    return rope
+end
+
 --- Публично: обновить метку связанного зомби — квадрат (+внешность, +верёвка).
 -- Вызывать после анимаций, которые двигают связанного зомби, чтобы сохранённая
 -- позиция (используется как ключ при загрузке) совпала с фактической.
@@ -586,19 +634,43 @@ function ZombieHandler.Subdue(zombie, consensual, opts)
     end
 end
 
+--- Признак «цель связана» — переменная ИЛИ modData (зеркало сервера в MP).
+-- u7 (problem 8): общий помощник, чтобы «Развязать» не изобретал свою проверку.
+function ZombieHandler.IsTied(zombie)
+    if zombie == nil then return false end
+    if type(zombie.getVariableBoolean) == "function"
+            and zombie:getVariableBoolean("isSubdued") then return true end
+    local md = type(zombie.getModData) == "function" and zombie:getModData() or nil
+    return type(md) == "table" and md.isSubdued == true
+end
+
 --- Освобождение зомби (отмена связывания) — то же ядро, что и в MP-команде.
-function ZombieHandler.Release(zombie)
+-- u7 (problem 8): возвращает признак «release реально исполнен/отправлен», чтобы
+-- вызывающий (пункт меню «Развязать») мог показать отказ. В MP это «команда
+-- отправлена»: гейт и изъятие верёвки исполняет сервер.
+-- opts.untie = явное развязывание игроком: верёвка, положенная _ensureRope,
+-- возвращается игроку (в SP здесь, в MP — на сервере, см. ServerCommands.Release).
+function ZombieHandler.Release(zombie, opts)
+    local untie = type(opts) == "table" and opts.untie == true
     if isClient() then
         sendClientCommand(getPlayer(), ZomboLewdConfig.CommandName, "Release",
-            { id = zombie:getOnlineID() })
-        return
+            { id = zombie:getOnlineID(), untie = untie or nil })
+        return true
     end
+    -- Состояние «связан» читаем ДО release: ForceRelease его стирает.
+    local wasTied = untie and ZombieHandler.IsTied(zombie) or false
+    local ok
     local core = _G.ZLCore
     if core ~= nil and type(core.release) == "function" then
-        core.release(getPlayer(), zombie)
+        ok = core.release(getPlayer(), zombie)
     else
         ZombieHandler.ForceRelease(zombie)
+        ok = true
     end
+    -- Здесь мир авторитетен (одиночная игра / выделенный сервер), поэтому
+    -- изъятие предмета безопасно: на MP-клиенте ветка выше его не делает.
+    if ok and wasTied then ZombieHandler.TakeRopeFrom(zombie, getPlayer()) end
+    return ok
 end
 
 --- Авторитетное освобождение (вызывается на сервере / в одиночной игре).

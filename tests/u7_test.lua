@@ -1,7 +1,11 @@
--- u7 part 1 (problems 1-3): u4 talk-row regression, u3 scene jitter, u4 menu
--- pick. String guards over the patched files + pure pickNear checks, harness
--- pattern from tests/u3_test.lua. Busy-latch (part 3) and problem-11
--- predicates (part 2) are NOT covered here.
+-- u7 tests. String guards over the patched files + pure ZLCompat checks, harness
+-- pattern from tests/u3_test.lua. Coverage:
+--   part 1 (problems 1-3): talk row, scene jitter/offset, target pick;
+--   part 2 (problem 11): the shared SP/MP gates as pure predicates;
+--   part 3 (problems 5-9): busy latch, side effects after the reach gate,
+--          corpse appearance snapshot, untie + rope return, rope ModOption.
+-- Structural guards prove the code SHAPE (ordering, one owner, one writer);
+-- they do not prove in-game behaviour - that needs the RELEASING.md smoke.
 local H = dofile("tests/harness.lua")
 local C = H.ZLCompat
 
@@ -114,5 +118,101 @@ H.check(C.drainSpent({}) == false, "11: fresh target not yet drained")
 -- mayFeed keeps guarding the SP feed path with the same drained marker.
 H.check(C.mayFeed(false, false, C.drainSpent({ zomboLewdDrained = true }), false) == false,
     "11: feed refuses once-marker target (shared predicate)")
+
+--------------------------------------------------------------------------------
+-- Part 3 (problems 5-9): scene lifecycle ordering, corpse appearance, untie.
+--------------------------------------------------------------------------------
+
+local sp = readAll("42/media/lua/client/ZomboLewd/ZLSexPlay.lua")
+local zh = readAll("42/media/lua/shared/ZomboLewd/ZomboLewdZombieHandler.lua")
+
+-- 7b: the busy latch is SYNCHRONOUS. Taken on entry to the scene runner, i.e.
+-- before the animation is queued, so isBusy() is true during the approach and
+-- waitToStart phase and a second E press cannot break the first scene.
+local latchAt = sp:find("if not latchScene(player, scene) then return false end", 1, true)
+local playAt = latchAt and sp:find("AnimationHandler.Play(", latchAt, true)
+H.check(latchAt ~= nil and playAt ~= nil and latchAt < playAt,
+    "7b: busy latch taken before the animation is queued")
+-- One writer for the busy table: the assignment exists only inside latchScene.
+local writes = select(2, sp:gsub("activeSexScenes%[player%] = scene", ""))
+H.check(writes == 1, "7b: single writer of the busy table (latchScene only)")
+H.check(sp:find("unlatchScene(ply, scene)", 1, true) ~= nil,
+    "7b: the scene teardown releases the latch through the owner-aware helper")
+H.check(sp:find("elseif scene and not scene.started then", 1, true) ~= nil,
+    "7b: abort() drops a latched-but-never-started scene")
+
+-- 7a + 6: every target side effect lives in setupTarget() and that function is
+-- called from Start — i.e. after Play passed its reach gate, never on entry.
+local startAt = sp:find("scene.started = true", 1, true)
+local stopAt = startAt and sp:find("Stop = function", startAt, true)
+local setupCall = startAt and sp:find("setupTarget()", startAt, true)
+local setupDef = sp:find("local function setupTarget()", 1, true)
+local knockDown = setupDef and sp:find("targetZombie:setAlwaysKnockedDown(false)", setupDef, true)
+local holdAt = setupDef and sp:find("Compat.hold", setupDef, true)
+H.check(startAt ~= nil and setupCall ~= nil and stopAt ~= nil and setupCall < stopAt,
+    "6: the target setup is called inside the Start callback")
+H.check(setupDef ~= nil and holdAt ~= nil and holdAt > setupDef,
+    "6: the A-Life lease is taken inside setupTarget, not on entry")
+H.check(setupDef ~= nil and knockDown ~= nil and knockDown > setupDef,
+    "7a: knocked-down clear moved to Start (same tick as the partner bump)")
+H.check(sp:find("if not scene.started then", 1, true) ~= nil,
+    "6: a refused scene must not unwind tie/dress state it never applied")
+H.check(sp:find("if scene.necroLease then", 1, true) ~= nil,
+    "6: NecroEnd is only sent when NecroStart was actually requested")
+
+-- 5a: the appearance snapshot is captured BEFORE reanimate() and applied AFTER.
+local captureAt = sp:find("appearanceSnap = ZombieHandler.CaptureAppearance(zombie)", 1, true)
+local reanimAt = sp:find("pcall(zombie.reanimate, zombie)", 1, true)
+local restoreAt = sp:find("RestoreAppearance, zombie, appearanceSnap", 1, true)
+H.check(captureAt ~= nil and reanimAt ~= nil and captureAt < reanimAt,
+    "5a: corpse appearance snapshot taken before reanimate()")
+H.check(restoreAt ~= nil and reanimAt ~= nil and restoreAt > reanimAt,
+    "5a: snapshot re-applied to the reanimated body")
+-- The snapshot travels with the scene and is re-applied before the body is
+-- turned back into a corpse, so the look survives the whole scene.
+local cleanupRestore = sp:find("RestoreAppearance, zomb, appearanceSnap", 1, true)
+local killAt = sp:find("zomb:Kill(ply)", 1, true)
+H.check(cleanupRestore ~= nil and killAt ~= nil and cleanupRestore < killAt,
+    "5: appearance restored before the body becomes a corpse again")
+H.check(sp:find("consensual, appearanceSnap)", 1, true) ~= nil,
+    "5: the snapshot is handed to the scene runner (not lost)")
+-- 5b: Cbox_ZUndress now also runs for necro targets (living path unchanged).
+local undressCalls = select(2, sp:gsub("ClothHandler%.UndressZombie%(targetZombie, zOpt%)", ""))
+H.check(undressCalls == 2, "5b: necro scenes honor Cbox_ZUndress like living ones")
+
+-- 8: untie exists in the UI and returns the rope through the authority only.
+local rz = readAll("42/media/lua/client/ZomboLewd/ContextMenu/ZLRapeZombie.lua")
+H.check(rz:find('getText("ContextMenu_Untie")', 1, true) ~= nil, "8: untie menu row exists")
+H.check(rz:find("ZombieHandler.Release(zombie, { untie = true })", 1, true) ~= nil,
+    "8: untie runs the shared release path (ZLCore), not a local copy")
+local ropeCalls = select(2, zh:gsub("ZombieHandler%.TakeRopeFrom", ""))
+H.check(ropeCalls == 2, "8: rope return implemented and called once in the handler")
+local sc = readAll("42/media/lua/server/ZomboLewd/ZomboLewdServerCommands.lua")
+H.check(sc:find("ZombieHandler.TakeRopeFrom(zombie, player)", 1, true) ~= nil,
+    "8: multiplayer rope return happens on the server (no client dupe)")
+H.check(sc:find("ZLCore.release(player, zombie)", 1, true) ~= nil,
+    "8: server release still runs the shared core")
+
+-- 9: the rope ModOption is registered default-off and gates only a NEW tie.
+local mo = readAll("42/media/lua/client/ModOptionsZomboLewd.lua")
+H.check(mo:find('addTickBox("box_RequireRopeForScene", getText("IGUI_RequireRopeForScene"), false',
+    1, true) ~= nil, "9: option registered with default off")
+H.check(sp:find("function ZLSexPlay.sceneRopeMissing(player, zombie)", 1, true) ~= nil,
+    "9: rope requirement read through the single nil-safe option reader")
+H.check(sp:find('if zombie:getVariableBoolean("isSubdued") then return false end', 1, true) ~= nil,
+    "9: already-tied targets are not gated")
+local kh = readAll("42/media/lua/client/ZomboLewd/Input/ZomboLewdKeyHandler.lua")
+H.check(kh:find("if refuseNeedRope() then return end", 1, true) ~= nil,
+    "9: the E path refuses visibly when the option is on and no rope is carried")
+
+-- UI labels for the new rows/options exist in BOTH shipped translations
+-- (a missing key shows the raw key in the menu).
+for _, lang in ipairs({ "EN", "RU" }) do
+    local cm = readAll("42/media/lua/shared/Translate/" .. lang .. "/ContextMenu.json")
+    local ig = readAll("42/media/lua/shared/Translate/" .. lang .. "/IG_UI.json")
+    H.check(cm:find('"ContextMenu_Untie"', 1, true) ~= nil, lang .. ": untie label exists")
+    H.check(ig:find('"IGUI_RequireRopeForScene"', 1, true) ~= nil, lang .. ": option label exists")
+    H.check(ig:find('"IGUI_Phrase_need_rope"', 1, true) ~= nil, lang .. ": refusal phrase exists")
+end
 
 H.finish()

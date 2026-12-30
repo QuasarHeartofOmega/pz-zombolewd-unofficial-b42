@@ -34,8 +34,16 @@ end
 ServerCommands.Release = function(player, args)
 	if not (args and args.id) then return end
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
+	-- u7 (problem 8): «Развязать» помечает явное развязывание игроком. Состояние
+	-- «связан» читаем ДО release (ForceRelease его стирает), а верёвку изымает
+	-- ТОЛЬКО сервер: на клиенте инвентарь зомби — зеркало, удаление предмета там
+	-- рассинхронизировало бы и задуплило его.
+	local returnRope = args.untie == true and ZombieHandler.IsTied(zombie)
 	-- u7: same core as the SP untie path (reach gate + ForceRelease).
 	if ZLCore.release(player, zombie) then
+		if returnRope then
+			ZombieHandler.TakeRopeFrom(zombie, player)
+		end
 		-- u3: clients never learned the result; mirror it to every client.
 		sendServerCommand(ZomboLewdConfig.CommandName, "Release", { id = args.id })
 	end

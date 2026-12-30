@@ -1,3 +1,28 @@
+### RE-CHECK u7 (2026-12-31) - u4 verdicts that u7 had to revise
+*(only what was verified against the code; no live-game evidence yet — see docs/RELEASING.md)*
+- **A5 (F6 resolveContext)** — u4 verdict SUPERSEDED by u7 part 1. The 0.5 pickNear radius was the
+  u4 fix for "wrong zombie in a crowd", but a prone body is longer than 0.5 tiles: clicking its feet
+  missed the target entirely and the menu vanished. u7 restores the clicked square as the PRIMARY
+  source (no radius gate) and keeps `pickNear` only as a crowd/near-miss fallback at 1.5 tiles
+  (`CL/ContextMenu/ZomboLewdContextMenu.lua:183-281`, deterministic id tie-break unchanged,
+  `SH/ZLCompat.lua:81-98`). Also: u4's `facingSquareCenter` called `IsoDirections.getDirectionVector`,
+  which does not exist in the B42 javadoc — replaced with `dx()/dy()`.
+- **A7 (F8 origin audit)** — "consistent" CONFIRMED, "no change" REVISED by u7 part 1. Consistent:
+  both actors share one origin, so the relative geometry of the pair does not depend on corner vs.
+  center. No change was wrong: with a corner origin the initial snap placed an actor up to
+  `sqrt(2)+0.2 ~= 1.61` tiles from `originalPos`, past `MAX_RESTORE = 1.0` (`SH/ZLCompat.lua:11`),
+  so `complete()` (`CL/Animation/ZomboLewdAnimationHandler.lua:477-483`) silently skipped the
+  position restore. u7 uses the tile center (`+0.5`, Play 203-208, holdPos 261), bounding placement
+  to `sqrt(0.5)+0.2 ~= 0.91 < 1.0`; a symmetric 0.4-tile spread along the facing was added and the
+  realign deadzone widened 0.05 -> 0.2 (u3 jitter cause). The old claim "collisions are suppressed
+  during a scene" was never true (input only) and was never the jitter fix.
+- **A9 (F11 reputation/MP)** — u4 verdict INCOMPLETE, closed by u7 part 2. Escalation lived only in
+  the server-command branch, so in single-player (`isServer()` is true there, client commands never
+  run) a forced tie of a living shell provoked nothing. The gate is now one shared predicate
+  (`ZLCompat.mayEscalate` + `ZLCompat.isLivingShell`) applied by `ZLCore.escalate`, reached from both
+  SP and the MP server; maintenance re-binds (`maintain`) never provoke. `Speech.alive` is part of the
+  shared living/dead-shell predicate (u4's client copy consulted it, the server copy did not).
+
 ### RE-CHECK 1.5.6 (u4) - PRE-COMPUTED AUDIT RESULTS
 *(v1.0.0 banner superseded; v1.0.0 verdicts kept for history)*
 - **A1 (markCorpse caller)**: `ALifeShellSimulation.lua` `Sim.markCorpse` (:27-41) sets `ProjectALifeCorpseOf=uid`, clears `Owned`/`Actor`. Called via `pcall` in `ALifeLifecycle.lua` during death transition.

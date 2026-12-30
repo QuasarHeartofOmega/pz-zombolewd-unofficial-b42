@@ -85,8 +85,24 @@ local function ZLonKeyPressed(key)
         return false
     end
 
+    -- u7 (problem 9, design option, default OFF): the original lets an E scene tie
+    -- a living NPC without ever spending a rope (the rope is only consumed by the
+    -- explicit "Subdue - Target" row / the isBindable branch below). With the
+    -- ModOption on, an E scene that would newly TIE the target now needs a rope in
+    -- the inventory — the refusal is visible instead of silent. The rope is
+    -- required, not consumed: the tie stores one on the target and «Развязать»
+    -- gives it back. Balance stays the original author's call, hence default off.
+    local function refuseNeedRope()
+        if ZLSexPlay.sceneRopeMissing(player, zombie) then
+            HaloTextHelper.addBadText(player, getText("IGUI_Phrase_need_rope"))
+            return true
+        end
+        return false
+    end
+
     if isNpc then
         if refuseSameSex() then return end
+        if refuseNeedRope() then return end
         -- NPC из Project A-Life: не связываем, а занимаемся с ним сексом
         lastTriggerMs = now
         GameKeyboard.eatKeyPress(key)

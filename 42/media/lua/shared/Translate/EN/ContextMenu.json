@@ -28,6 +28,7 @@
 	"ContextMenu_CleanCum" : "Clean cum",
 	"ContextMenu_Subdue" : "Subdue - Target",
 	"ContextMenu_Release" : "Release - Target",
+	"ContextMenu_Untie" : "Untie - Target",
 	"ContextMenu_noSubdue" : "Zombie needs to be fall dawn and subdued, using a rope item.",
 	"ContextMenu_Subdue_noRope" : "Zombie needs to be subdued, using a rope item."
 }

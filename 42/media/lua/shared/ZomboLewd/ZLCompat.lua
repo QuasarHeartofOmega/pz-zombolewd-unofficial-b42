@@ -2,7 +2,7 @@
 -- every function takes plain values so the whole file is unit-testable off-game.
 local ZLCompat = {}
 
-ZLCompat.PATCH = "4.0.0-u6"
+ZLCompat.PATCH = "4.0.0-u7"
 ZLCompat.MAX_REACH = 1.5          -- tiles, horizontal, same z level
 ZLCompat.MAX_WAIT_TICKS = 250     -- matches the escape hatch already used by ZLSexPlay
 ZLCompat.REALIGN_DEADZONE = 0.35  -- below this drift do not touch coordinates at all
