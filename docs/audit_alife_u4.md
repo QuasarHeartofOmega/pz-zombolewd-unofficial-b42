@@ -1,5 +1,13 @@
 # Аудит API Project A-Life под u4 (2026-12-30)
 
+> ⚠️ **ВЕРСИЯ ПОД ВОПРОСОМ — выводы по v1.0.0 НЕ финальны.** Присланные для этого аудита файлы
+> имели `modversion=1.0.0` (старая/сырая сборка). **Актуальная цель — Project A-Life 1.5.6.**
+> Всё, что ниже заявлено как «живо/мертво в v1.0.0» (§0 и §7: `ProjectALifeDragUntilMs` мёртв,
+> `AIFence` отсутствует, `Talk.choose`/`stance` живы, `ProjectALifeCorpseOf` никем не пишется,
+> `serverHealthScale=0.06` и т.п.), — требует **повторной верификации на 1.5.6** и может измениться.
+> Методология и анализ совместимости со стороны ZomboLewd (`ProjectAlife.lua`/Talk/Tie) остаются
+> в силе; под угрозой только конкретные утверждения о поведении A-Life. Ре-аудит по 1.5.6: в работе.
+
 Источник: файлы A-Life, присланные мейнтейнером (Talk, TalkIntents, TalkMenu, Relations,
 Reputation, FactionShare, CustomFactions, Catalog, CatalogParser, Animations,
 AnimationClient, ProfileHydrator, Brain, Executor, Movement, Speech, StatusStore,
