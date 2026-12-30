@@ -160,6 +160,156 @@ IsoDirections. Всё это — живая проверка A/B (часть 3).
 
 ---
 
-## Часть 2 (проблемы 11, 4, 5–8) — заполняет часть 2
+## Часть 2 (проблемы 11, 4) — выполнена кодом, живьём НЕ проверялась
+
+Изменённые файлы: новые `SH/ZLCore.lua`; `SH/ZLCompat.lua`,
+`SH/ZomboLewdZombieHandler.lua`, `SV/ZomboLewdServerCommands.lua`,
+`SV/Mods/ZomboLewdProjectAlifeTie.lua`, `SV/ZomboLewdSubduedPersistence.lua`,
+`CL/ZLSexPlay.lua`, `CL/Mods/ProjectAlife.lua`,
+`CL/Animation/Effects/ApplyBasicTraits.lua`, `tests/u7_test.lua` (расширен),
+новый `tests/u7_parity_test.lua`, `.github/workflows/tests.yml`.
+Проблемы 5–8 этим разделом НЕ сделаны (по порядку работ — часть 3).
+
+### Проблема 11 — архитектура SP/MP (correction of authority divergence)
+
+Реализованы A + B + C. **D (loopback notifyScene→ServerCommands.X) НЕ применена** —
+A осуществима в объёме четырёх путей.
+
+- **A — ядро `SH/ZLCore.lua`** (новый файл, `_G.ZLCore`). Транспорт решает только ГДЕ:
+  SP вызывает ядро напрямую, MP-клиент шлёт команду, MP-сервер (`ServerCommands`)
+  вызывает ТО ЖЕ ядро и добавляет лишь сеть (broadcast/relay).
+- **B — чистые предикаты в `SH/ZLCompat.lua`**: `inReach(ax,ay,az,bx,by,bz,radius)`
+  (тот же гейт, что старый серверный inReach: same-z + Chebyshev≤3, nil-fail-closed),
+  `inReachSum(ax,ay,bx,by,maxSum)` (гейт AskSex, Manhattan-12, семантика один-в-один),
+  `mayEscalate(consensual, isShell)`, `isLivingShell(md, flags)`,
+  `isDeadShell(md, flags)` (объединённая «правда» старого серверного
+  `livingAlifeShell` и клиентского `Compat.isCorpse`), `sceneLeaseHeld(md)`,
+  `drainSpent(md)`, `COMMAND_REACH = 3`. `flags = {dead, fakeDead, grappleOnly,
+  speechAlive}` — tri-state, nil=«неизвестно» никогда не дисквалифицирует
+  (сохраняет pcall-фолбэки обеих старых реализаций).
+  Расхождение `Speech.alive`: ДОБАВЛЕНО в общий серверный предикат (обоснование —
+  комментарием в `ZLCompat.isLivingShell`); при недоступном Speech флаг nil →
+  поведение старое серверное.
+- **C — флаги для dedicated в modData** (обобщение приёма u6): `zomboLewdDrained`
+  и `zomboLewdSceneLease` пишет/снимает только ядро; `ServerCommands` больше не
+  владеет маркером drained; `ZLCore` не читает клиентский глобал
+  `_G.ZomboLewdProjectAlife` (он остаётся клиентским held-кэшем — оптимизацией).
+- Удалённые дублистины из `SV/ZomboLewdServerCommands.lua`: локальные
+  `livingAlifeShell`, `escalateProvoked`, `inReach`, `argsInRange` — теперь только
+  определения в SH/ZLCompat (apply — в SH/ZLCore). Инлайн-гейты в
+  UpdateSubdued/RestoreState/SceneStart/Drain/NecroStart/AcceptSex/AskSex/
+  RestoreCorpse переведены на общие предикаты один-в-один (семантика не менялась).
+- Единая реализация isCorpse: `Compat.isCorpse` (CL/Mods/ProjectAlife.lua) и
+  гейт `ForceSubdue` (SH) теперь делегируют `ZLCore.isDeadShell` → одна
+  реализация на клиента, SP и dedicated (раньше на dedicated guard не работал
+  вовсе — глобал клиентский).
+
+#### API для части 3 (фактические пути/сигнатуры)
+
+`42/media/lua/shared/ZomboLewd/ZLCore.lua`:
+- `ZLCore.subdue(player, zombie, consensual, opts{maintain}) -> bool`
+- `ZLCore.release(player, zombie) -> bool`  ← **общий SP-путь для «Развязать» (проблема 8)**:
+  `ZombieHandler.Release` не-клиентская ветка уже идёт через него (reach-гейт +
+  ForceRelease, как ServerCommands.Release)
+- `ZLCore.startScene(player, args{targetId, consensual, maintain}) -> bool` (false = отказ)
+- `ZLCore.endScene(player, args) -> bool`
+- `ZLCore.drain(player, target, opts{refuseLivingShell}) -> bool`
+- помощники: `ZLCore.inReach(a, b, radius)`, `ZLCore.isLivingShell(zombie)`,
+  `ZLCore.isDeadShell(zombie)`, `ZLCore.squareCoords(o)`, `ZLCore.modDataOf(zombie)`,
+  `ZLCore.shellFlags(zombie)`
+`42/media/lua/shared/ZomboLewd/ZLCompat.lua`:
+- **`ZLCompat.inReach(...)` — общий reach-гейт для проблемы 6** (командный слой,
+  Chebyshev≤3 + тот же z). Сценевый reach (`ZLCompat.reach`/`MAX_REACH=1.5`) —
+  НЕ трогался, семантика живьём-подтверждённая.
+
+Владельцы состояния (для 7): `busy` НЕ менялся — по-прежнему `CL/ZLSexPlay.lua`
+(`activeSexScenes`, `markBusy/clearBusy`); `isBusy` u1-логику не трогали.
+
+#### Гипотезы 11 — результат чтения кода
+
+- **(a) ПОДТВЕРЖДЕНО.** `SH/ZomboLewdZombieHandler.lua:596` (до правки):
+  `if isServer() then return end`, а в SP `isServer()==true` (премисса самого
+  мода: `ZombieHandler.Subdue:554` — в SP идёт в else-ветку «сразу локально»;
+  `offerSexHandler` в SP идёт в `isServer()`-ветку). Значит удержание связанных
+  (`_ZLOnZombieUpdate`) в SP не работало вовсе. Исправлено: гейт
+  `if isServer() and getPlayer() == nil then return end` (пропуск только
+  dedicated — там нет локального игрока; MP-клиент не затронут), повторное
+  удержание помечено `maintain` (см. ниже про репутацию).
+- **(b) ОПРОВЕРГНУТО (частично).** Запись `md.zomboLewdDrained = true` в SP
+  существовала: `CL/Animation/Effects/ApplyBasicTraits.lua:254` (else-ветка
+  Complete-хендлера; предпосылка «в клиентском ApplyBasicTraits записи нет»
+  ложна). Одноразовость в SP держалась и на маркере, и на «цель мертва».
+  После u7 запись инкапсулирована в `ZLCore.drain` (один путь для SP и MP);
+  inline-копия удалена. `zlCanFeed` читает тот же маркер — mayFeed НЕ сломан.
+
+### Проблема 4 — эскалация репутации в SP
+
+Чинится ТОЛЬКО через ядро 11, локальной SP-заплатки нет.
+- Триггер эскалации — `ZLCore.escalate` → `ZLCompat.mayEscalate(consensual,
+  isLivingShell)` → `ProjectALife.Reputation.onPlayerProvoked` (pcall, как раньше).
+- SP-достижимость: «Связать верёвкой» (`subdueWithRope` → `ZombieHandler.Subdue`),
+  принудительная сцена (`runZombieScene` → `Subdue(target, consensual)` и
+  `notifyScene("SceneStart")` → в SP теперь `ZLCore.startScene`) — тот же гейт,
+  тот же living-shell предикат, что в MP-сервере. Принуждение нейтрального NPC в
+  SP меняет отношение; consensual (диалог) — нет. Килл-путь суккуба не тронут
+  (репутация от килла — механика A-Life).
+- **Намеренные изменения MP-поведения (обоснование):** (1) служебные перепривязки
+  теперь НЕ провоцируют: hold-loop (`_ZLOnZombieUpdate`) и post-load persistence
+  помечены `maintain` (раньше MP-команда Subdue от них эскалировала — расходилось
+  с u6-сплитом consensual/forced); (2) повторная укладка в cleanup сцены получает
+  `consensual` из сцены (`ZombieHandler.Subdue(zomb, consensual)`), после
+  consensual-сцены больше не провоцирует. Принудительные перепривязки
+  (ZLHandleZombie finishTarget) провоцируют, как раньше, в обоих режимах.
+- **Принятая асимметрия (обоснована в коде):** `refuseLivingShell` в Drain —
+  только MP-сервер (u4-рационал сетевой: health-scale убивает шелл у всех
+  клиентов; в SP второй копии нет, живьём проверенный флоу «падает только от
+  килла суккубом» сохраняется). Не «разъезд», а документированный policy-opt-in.
+
+### Тесты части 2
+
+- `tests/u7_test.lua` — расширен предикатами 11 (inReach/inReachSum/mayEscalate/
+  isLivingShell/isDeadShell/sceneLeaseHeld/drainSpent, ~45 проверок).
+- `tests/u7_parity_test.lua` — новый (harness u3: file-string ассерты): 1) у
+  ServerCommands Subdue/Release/SceneStart/Drain/UpdateSubdued есть SP-достижимый
+  эквивалент через ядро; 2) определения гейтов только в SH/ZLCompat, серверных
+  локальных определений больше нет; 3) dedicated-флаги пишутся в modData ядром,
+  ядро не читает клиентские глобалы; 4) нет двух реализаций одного предиката
+  (isCorpse/living-shell/drained/lease). Оба файла подключены отдельными
+  записями в `.github/workflows/tests.yml` (запись части 1 не дублирована).
+- **Формулировка-обязательство: паритет обеспечен статически (тест читает файлы и
+  чистые предикаты), живой MP не проверен.**
+
+### Готовые проверенные формулировки для CHANGELOG u7 (часть 2)
+
+Architecture:
+- "New shared authority core (ZLCore/ZLCompat): the subdue, scene start/end,
+  drain and release paths run the same gates (proximity, consensual/maintenance
+  reputation escalation, once-per-target modData markers, scene lease) in
+  single-player, on the MP client's behalf and on the dedicated server;
+  ServerCommands is transport only. No loopback into server handlers."
+Fixed:
+- "Reputation escalation for forced ties and forced scenes now works in
+  single-player as well as multiplayer (it used to live only in the MP server
+  command handlers). Consensual dialog scenes still never provoke, and service
+  re-binds (post-save restore, stand-up re-apply, end-of-consensual-scene
+  re-tie) no longer re-provoke reputation in either mode."
+- "A tied zombie that is stood back up is re-tied in single-player again:
+  the hold loop used to return early whenever isServer() was true, which
+  includes single-player."
+- "The corpse/living-shell check now has one shared implementation, so the
+  dedicated server (which never sees the client-only A-Life compat global)
+  applies the same guard as clients."
+Known limitations (обязательно указать в релизе, пока нет зелёного живого MP):
+- "SP/MP authority parity is enforced statically (tests/u7_parity_test.lua);
+  live multiplayer behaviour has not been verified yet."
+- "RestoreState/RestoreCorpse, the necro lease and the player-player proposal
+  flow remain server-command-only (outside the u7 four-path scope)."
+
+### НЕ сломано (код-ревизия)
+
+- mayFeed (`ZLCompat.mayFeed` не менялся; zlCanFeed читает тот же modData-маркер),
+  килл только по Complete+mayDrain (гейт в ApplyBasicTraits не тронут, ядро
+  исполняет ту же последовательность), reach-гейт сцены (AnimationHandler.Play),
+  Kill-не-becomeCorpse, меню по isSubdued, фиксы части 1 (1–3) не трогались.
 
 ## Часть 3 (проблемы 9–10, релиз) — заполняет часть 3

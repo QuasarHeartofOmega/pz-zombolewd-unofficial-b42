@@ -109,32 +109,18 @@ local ACTIVE = Compat.isActive()
 --- scene. isFakeDead / isReanimatedForGrappleOnly are also corpse states.
 --- Only A-Life bodies are affected: ZomboLewd sets force-fake-dead on its own
 --- subdued zombies on purpose, and those stay usable.
+-- u7 (problem 11, duplicate a): ONE implementation. The predicate body moved to
+-- ZLCompat.isDeadShell (pure, unit-tested) with engine flags collected by
+-- ZLCore; the server-side copy (old livingAlifeShell in ZomboLewdServerCommands
+-- that lacked the Speech.alive check) is deleted, so client/SP/dedicated now
+-- compute the same truth. The ACTIVE gate stays here: without the A-Life mod
+-- there are no shells at all, and every guard behaves as before.
+local okZLCore, ZLCoreMod = pcall(require, "ZomboLewd/ZLCore")
 function Compat.isCorpse(zombie)
-    if not ACTIVE or zombie == nil or type(zombie.getModData) ~= "function" then return false end
-    local ok, md = pcall(zombie.getModData, zombie)
-    if not ok or type(md) ~= "table" then return false end
-    local alifeBody = md.ProjectALifeOwned == true or md.ProjectALifeUID ~= nil or md.ProjectALifeCorpseOf ~= nil
-    if not alifeBody then return false end
-    if md.ProjectALifeCorpseOf ~= nil then return true end
-    if type(zombie.isDead) == "function" then
-        local okDead, dead = pcall(zombie.isDead, zombie)
-        if okDead and dead == true then return true end
-    end
-    if type(zombie.isFakeDead) == "function" then
-        local okFake, fake = pcall(zombie.isFakeDead, zombie)
-        if okFake and fake == true then return true end
-    end
-    if type(zombie.isReanimatedForGrappleOnly) == "function" then
-        local okG, grapple = pcall(zombie.isReanimatedForGrappleOnly, zombie)
-        if okG and grapple == true then return true end
-    end
-    local root = _G.ProjectALife
-    local speech = type(root) == "table" and root.Speech or nil
-    if type(speech) == "table" and type(speech.alive) == "function" then
-        local okAlive, alive = pcall(speech.alive, zombie)
-        if okAlive and alive == false then return true end
-    end
-    return false
+    if not ACTIVE or zombie == nil then return false end
+    local core = (okZLCore and ZLCoreMod ~= nil) and ZLCoreMod or _G.ZLCore
+    if core == nil or type(core.isDeadShell) ~= "function" then return false end
+    return core.isDeadShell(zombie) == true
 end
 
 function Compat.isShell(zombie)

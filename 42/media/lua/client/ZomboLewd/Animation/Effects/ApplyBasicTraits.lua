@@ -15,6 +15,13 @@ _G.ZomboLewdApplyBasicTraitsLoaded = true
 
 local ZomboLewd = require("ZomboLewd/ZomboLewd")
 local ZLCompat  = require("ZomboLewd/ZLCompat")
+-- u7 (problem 11): the shared authority core — the SP drain kill runs the SAME
+-- function the MP server command runs (ZLCore.drain).
+local okZLCore, ZLCoreMod = pcall(require, "ZomboLewd/ZLCore")
+local function zlCore()
+	if okZLCore and ZLCoreMod ~= nil then return ZLCoreMod end
+	return _G.ZLCore
+end
 ---@type table
 local ActionEvents = ZomboLewd.AnimationHandler.ActionEvents
 
@@ -243,16 +250,24 @@ table.insert(ActionEvents.Complete, function(action)
 			DebugLog.log("[Zombolewd] Succuby drain resolved on a completed scene")
 			if isClient() then
 				-- u3: the kill is server-authoritative in MP; a client-side Kill
-				-- on a server-owned zombie desyncs or gets reverted.
+				-- on a server-owned zombie desyncs or gets reverted. The server
+				-- runs the SAME core (ServerCommands.Drain -> ZLCore.drain).
 				sendClientCommand(getPlayer(), ZomboLewdConfig.CommandName, "Drain",
 					{ id = target:getOnlineID() })
 			else
-				pcall(target.setFakeDead, target, true)
-				pcall(target.Kill, target, character)
-				local tmd = type(target.getModData) == "function" and target:getModData() or nil
-				if type(tmd) == "table" then
-					tmd.zomboLewdDrained = true
-					tmd.zomboLewdClothes = nil
+				-- u7 (problem 11): the SP branch used to duplicate the drain
+				-- side effects inline. It now runs ZLCore.drain — the same core
+				-- as the MP server command (once-per-target zomboLewdDrained
+				-- marker on modData + reach gate + kill sequence). The MP-only
+				-- refuseLivingShell opt is intentionally omitted here: it
+				-- guards other clients' copies of a networked shell; in SP the
+				-- live-verified succubus flow (kill -> A-Life reacts) must keep
+				-- working, see the note in ZLCore.drain. No inline fallback
+				-- copy: a second implementation of the drain sequence is
+				-- exactly the divergence u7 removes (tests/u7_parity_test).
+				local core = zlCore()
+				if core ~= nil and type(core.drain) == "function" then
+					core.drain(character, target)
 				end
 			end
 			pcall(target.setVariable, target, "MustDie", false)

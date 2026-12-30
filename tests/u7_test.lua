@@ -49,4 +49,70 @@ H.check(C.pickNear(cands, 10, 10, 1.5).id == 3, "3: tie-break on lowest id")
 H.check(C.pickNear(cands, 10, 10, 0.5).id == 3, "3: near pick unchanged")
 H.check(C.pickNear({ { x = 11.2, y = 10.0, id = 1 } }, 10, 10, 0.5) == nil, "3: 0.5 misses prone-body reach")
 H.check(C.pickNear({ { x = 11.2, y = 10.0, id = 1 } }, 10, 10, 1.5).id == 1, "3: 1.5 covers prone-body reach")
+
+--------------------------------------------------------------------------------
+-- Part 2 (problem 11): the shared gates live ONLY in ZLCompat. Pure checks of
+-- the predicates ZLCore applies in SP, on the MP server and on MP clients.
+--------------------------------------------------------------------------------
+
+-- inReach: same-z Chebyshev command gate (u6's server-local inReach semantics).
+H.check(C.inReach(10, 10, 0, 12, 12, 0) == true, "11: inReach diagonal corner ok")
+H.check(C.inReach(10, 10, 0, 13, 13, 0, 3) == true, "11: corner exactly at limit allowed (u6 both-axis <=3)")
+H.check(C.inReach(10, 10, 0, 14, 12, 0) == false, "11: inReach Chebyshev>3 refused")
+H.check(C.inReach(0, 0, 0, 5, 0, 0, 6) == true, "11: custom radius honored")
+H.check(C.inReach(0, 0, 0, 5, 0, 0) == false, "11: default radius is COMMAND_REACH")
+H.check(C.inReach(10, 10, 1, 10, 10, 0) == false, "11: inReach cross-z refused")
+H.check(C.inReach(10, 10, nil, 10, 10, 0) == false, "11: inReach nil coord fails closed")
+H.check(C.inReach(0 / 0, 1, 0, 1, 1, 0) == false, "11: inReach NaN fails closed")
+H.check(C.COMMAND_REACH == 3, "11: command reach constant is 3")
+
+-- inReachSum: the AskSex proposal gate (Manhattan, z-agnostic) — semantics
+-- carried one-to-one from the old inline server code.
+H.check(C.inReachSum(0, 0, 6, 6, 12) == true, "11: ask 12-sum allowed")
+H.check(C.inReachSum(0, 0, 6, 7, 12) == false, "11: ask 13-sum refused")
+H.check(C.inReachSum(0, 0, 0, 100) == false, "11: ask far refused")
+
+-- mayEscalate: forced + living shell only; consensual never escalates.
+H.check(C.mayEscalate(nil, true) == true, "11: forced shell escalates")
+H.check(C.mayEscalate(false, true) == true, "11: explicit forced escalates")
+H.check(C.mayEscalate(true, true) == false, "11: consensual never escalates")
+H.check(C.mayEscalate(nil, false) == false, "11: non-shell never escalates")
+H.check(C.mayEscalate(nil, nil) == false, "11: unknown shell does not escalate")
+
+-- isLivingShell / isDeadShell: ONE implementation of both A-Life body truth.
+local owned = { ProjectALifeOwned = true }
+local uidmd = { ProjectALifeUID = "u1" }
+H.check(C.isLivingShell(owned, {}) == true, "11: owned + no flags is a living shell")
+H.check(C.isLivingShell(uidmd, {}) == true, "11: uid-only body counts (old server rule)")
+H.check(C.isLivingShell({}, {}) == false, "11: plain zombie is no shell")
+H.check(C.isLivingShell(nil, {}) == false, "11: nil modData is no shell")
+H.check(C.isLivingShell(owned, { dead = true }) == false, "11: dead owner is no living shell")
+H.check(C.isLivingShell(owned, { fakeDead = true }) == false, "11: fake-dead owner is no living shell")
+H.check(C.isLivingShell(owned, { grappleOnly = true }) == false, "11: grapple reanimation is not living")
+H.check(C.isLivingShell({ ProjectALifeOwned = true, ProjectALifeCorpseOf = "x" }, {}) == false,
+    "11: CorpseOf marker kills shell")
+H.check(C.isLivingShell(owned, { speechAlive = false }) == false, "11: Speech.alive=false de-lives the shell")
+H.check(C.isLivingShell(owned, { speechAlive = nil }) == true, "11: missing Speech is unknown, not dead")
+H.check(C.isDeadShell(owned, { dead = true }) == true, "11: dead owner is a corpse shell")
+H.check(C.isDeadShell(uidmd, { fakeDead = true }) == true, "11: fake-dead uid body is a corpse shell")
+H.check(C.isDeadShell(uidmd, { grappleOnly = true }) == true, "11: grapple body is a corpse shell")
+H.check(C.isDeadShell({ ProjectALifeCorpseOf = "x" }, {}) == true, "11: CorpseOf alone counts (old isCorpse gate)")
+H.check(C.isDeadShell(owned, { speechAlive = false }) == true, "11: Speech.alive=false corpse (old client-only check shared)")
+H.check(C.isDeadShell({}, { dead = true }) == false, "11: plain zombie never an A-Life corpse shell")
+H.check(C.isDeadShell(owned, { dead = false, fakeDead = false, speechAlive = true }) == false,
+    "11: living marks are not a corpse shell")
+H.check(C.isLivingShell(owned, { dead = false, fakeDead = false, speechAlive = true }) == true,
+    "11: living and dead shell predicates are consistent on the same flags")
+
+-- ModData-backed markers (dedicated-safe, requirement C).
+H.check(C.sceneLeaseHeld({ zomboLewdSceneLease = true }) == true, "11: lease read from modData")
+H.check(C.sceneLeaseHeld({ zomboLewdSceneLease = "yes" }) == false, "11: lease is a strict boolean")
+H.check(C.sceneLeaseHeld(nil) == false, "11: nil modData holds no lease")
+H.check(C.drainSpent({ zomboLewdDrained = true }) == true, "11: drain once-marker read from modData")
+H.check(C.drainSpent({}) == false, "11: fresh target not yet drained")
+
+-- mayFeed keeps guarding the SP feed path with the same drained marker.
+H.check(C.mayFeed(false, false, C.drainSpent({ zomboLewdDrained = true }), false) == false,
+    "11: feed refuses once-marker target (shared predicate)")
+
 H.finish()

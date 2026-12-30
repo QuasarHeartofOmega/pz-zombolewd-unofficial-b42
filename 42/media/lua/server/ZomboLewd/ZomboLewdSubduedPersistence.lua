@@ -70,7 +70,9 @@ local function onZombieUpdate(zombie)
                     "[Zombolewd] RestoreSubdued zombie %d hair=%s skin=%d female=%s",
                     zombie:getID(), tostring(entry.hair), entry.skinIdx or -1,
                     tostring(entry.female)))
-                ZombieHandler.Subdue(zombie)
+                -- u7: post-load restore is a pure state re-bind, never a fresh
+                -- provocation — it must not touch A-Life reputation in SP.
+                ZombieHandler.Subdue(zombie, nil, { maintain = true })
             end
         end
         return

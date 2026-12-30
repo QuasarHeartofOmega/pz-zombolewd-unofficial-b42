@@ -6,75 +6,26 @@
 -- player-player flow also live here.
 local ZombieHandler = require("ZomboLewd/ZomboLewdZombieHandler")
 local Scene         = require("ZomboLewd/Scenes/ZomboLewdServerScene")
+-- u7 (problem 11): gates, escalation, the drain kill and the scene lease live
+-- in the shared core (SH/ZLCore + pure predicates in SH/ZLCompat) so SP and
+-- MP cannot drift. This file is TRANSPORT ONLY: it maps client commands to
+-- core calls and adds the network-side effects (broadcasts, relay).
+local ZLCompat = require("ZomboLewd/ZLCompat")
+local ZLCore   = require("ZomboLewd/ZLCore")
 
 local ServerCommands = {}
 
 -- u2: [targetOnlineId][requesterOnlineId] = { anim, at }
 local pendingAsks = {}
 
--- u4: living A-Life shell check. Corpse states (CorpseOf / isDead / fake-dead /
--- grapple) are NOT living: those bodies belong to the necro paths.
-local function livingAlifeShell(zombie)
-	if zombie == nil or type(zombie.getModData) ~= "function" then return false end
-	local ok, md = pcall(zombie.getModData, zombie)
-	if not ok or type(md) ~= "table" then return false end
-	if md.ProjectALifeOwned ~= true and md.ProjectALifeUID == nil then return false end
-	if md.ProjectALifeCorpseOf ~= nil then return false end
-	if type(zombie.isDead) == "function" then
-		local okDead, dead = pcall(zombie.isDead, zombie)
-		if okDead and dead == true then return false end
-	end
-	if type(zombie.isFakeDead) == "function" then
-		local okFake, fake = pcall(zombie.isFakeDead, zombie)
-		if okFake and fake == true then return false end
-	end
-	if type(zombie.isReanimatedForGrappleOnly) == "function" then
-		local okG, grapple = pcall(zombie.isReanimatedForGrappleOnly, zombie)
-		if okG and grapple == true then return false end
-	end
-	return true
-end
-
--- u4: forcing a scene / tying a living A-Life shell escalates reputation
--- server-side (Reputation.onPlayerProvoked: careful -> hostile 24h, others hostile).
-local function escalateProvoked(player, zombie)
-	if not livingAlifeShell(zombie) then return end
-	local root = _G.ProjectALife
-	local reputation = type(root) == "table" and root.Reputation or nil
-	if type(reputation) == "table" and type(reputation.onPlayerProvoked) == "function" then
-		pcall(reputation.onPlayerProvoked, player, zombie)
-	end
-end
-
--- u6: proximity gates (same-z + Chebyshev <= 3 tiles) for every zombie-affecting
--- command. id-based commands check the server-authoritative zombie square;
--- coordinate-based commands check the client-supplied args against the requester.
-local function inReach(sqA, sqB)
-	if not (sqA and sqB) then return false end
-	if sqA:getZ() ~= sqB:getZ() then return false end
-	return math.abs(sqA:getX() - sqB:getX()) <= 3 and math.abs(sqA:getY() - sqB:getY()) <= 3
-end
-
-local function argsInRange(player, args)
-	local rsq = player and player:getSquare()
-	if rsq and type(args.x) == "number" and type(args.y) == "number" and type(args.z) == "number" then
-		return args.z == rsq:getZ()
-			and math.abs(args.x - rsq:getX()) <= 3
-			and math.abs(args.y - rsq:getY()) <= 3
-	end
-	return true
-end
-
 ServerCommands.Subdue = function(player, args)
 	if not (args and args.id) then return end
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
-	if zombie and not zombie:isDead() then
-		if not inReach(player and player:getSquare(), zombie:getSquare()) then return end
-		-- u4: subdue is the forced-scene / tie path: a living A-Life shell is a
-		-- provoked NPC (Reputation.onPlayerProvoked), not a stray zombie.
-		-- u6: the consensual dialog flow subdues without provoking.
-		if not args.consensual then escalateProvoked(player, zombie) end
-		ZombieHandler.ForceSubdue(zombie)
+	-- u7: dead-check, reach gate, consensual/maintain escalation split and the
+	-- tie itself all run in ZLCore.subdue — the exact function SP calls.
+	-- (u4 escalation: forcing a living A-Life shell is a provoked NPC; the
+	--  u6 consensual dialog flow and maintenance re-binds never provoke.)
+	if ZLCore.subdue(player, zombie, args.consensual, { maintain = args.maintain == true }) then
 		-- u3: the client copy never got isSubdued; rope was spent for nothing.
 		sendServerCommand(ZomboLewdConfig.CommandName, "Subdue", { id = args.id })
 	end
@@ -83,9 +34,8 @@ end
 ServerCommands.Release = function(player, args)
 	if not (args and args.id) then return end
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
-	if zombie then
-		if not inReach(player and player:getSquare(), zombie:getSquare()) then return end
-		ZombieHandler.ForceRelease(zombie)
+	-- u7: same core as the SP untie path (reach gate + ForceRelease).
+	if ZLCore.release(player, zombie) then
 		-- u3: clients never learned the result; mirror it to every client.
 		sendServerCommand(ZomboLewdConfig.CommandName, "Release", { id = args.id })
 	end
@@ -93,11 +43,13 @@ end
 
 --- Клиент после анимации просит сервер обновить метку связанного зомби
 -- (сохранённый квадрат/внешность). Позицию берём серверную — она авторитетна.
+-- SP-эквивалент тот же самый хелпер (ZombieHandler.UpdateSubdued вызывается
+-- напрямую из клиентского кода в сингле; серверной команды там и нет).
 ServerCommands.UpdateSubdued = function(player, args)
 	if not (args and args.id) then return end
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
 	if zombie and not zombie:isDead() then
-		if not inReach(player and player:getSquare(), zombie:getSquare()) then return end
+		if not ZLCore.inReach(player, zombie) then return end
 		ZombieHandler.UpdateSubdued(zombie)
 	end
 end
@@ -111,15 +63,17 @@ ServerCommands.SceneStart = function(player, args)
 	if (args.kind or "") == "player" then
 		return
 	end
-	-- u6: reject out-of-range coordinates and far-away targets (teleport vector).
-	if not argsInRange(player, args) then return end
-	local sceneZombie = ZombieHandler.FindByOnlineId(args.targetId)
-	if sceneZombie ~= nil and not sceneZombie:isDead() then
-		if not inReach(player:getSquare(), sceneZombie:getSquare()) then return end
-		-- u4: forced scene start escalates reputation like Subdue does.
-		-- u6: consensual (dialog) scenes never provoke.
-		if not args.consensual then escalateProvoked(player, sceneZombie) end
+	-- u6: reject out-of-range coordinates (teleport vector). u7: the predicate
+	-- moved to ZLCompat.inReach; this is a transport-level check of client-
+	-- supplied args, so it has no SP analogue (SP never trusts remote coords).
+	local px, py, pz = ZLCore.squareCoords(player)
+	if px ~= nil and type(args.x) == "number" and type(args.y) == "number" and type(args.z) == "number" then
+		if not ZLCompat.inReach(args.x, args.y, args.z, px, py, pz) then return end
 	end
+	-- u7: the authority half (target proximity veto + escalation + modData
+	-- scene lease) is the shared ZLCore.startScene — SP calls the same
+	-- function from the scene runner.
+	if not ZLCore.startScene(player, args) then return end
 	Scene.startZombie(player, args)
 end
 
@@ -131,7 +85,7 @@ ServerCommands.RestoreState = function(player, args)
 	if not (args and args.id) then return end
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
 	if zombie == nil or zombie:isDead() then return end
-	if not inReach(player:getSquare(), zombie:getSquare()) then return end
+	if not ZLCore.inReach(player, zombie) then return end
 
 	local md = type(zombie.getModData) == "function" and zombie:getModData() or nil
 	local tied = false
@@ -208,7 +162,12 @@ end
 ServerCommands.RestoreCorpse = function(player, args)
 	if not player or player:isDead() then return end
 	if not (args and args.x ~= nil and args.y ~= nil and args.z ~= nil) then return end
-	if not argsInRange(player, args) then return end
+	-- u7: coordinate check via the shared ZLCompat.inReach predicate (the old
+	-- local argsInRange is gone). Missing coords stay allowed as before.
+	local rx, ry, rz = ZLCore.squareCoords(player)
+	if rx ~= nil and type(args.x) == "number" and type(args.y) == "number" and type(args.z) == "number" then
+		if not ZLCompat.inReach(args.x, args.y, args.z, rx, ry, rz) then return end
+	end
 	local sq = getCell():getGridSquare(args.x, args.y, args.z)
 	if not sq then return end
 	local okC, CorpseRepair = pcall(require, "ZomboLewd/ZomboLewdCorpseRepair")
@@ -259,11 +218,12 @@ ServerCommands.AskSex = function(player, args)
 	if not target or target == player then return end
 
 	-- лёгкая проверка дистанции: предлгать можно только "рядом"
+	-- u7: predicate moved to ZLCompat.inReachSum (Manhattan, z-agnostic — the
+	-- original semantics are kept one-to-one, only the definition is shared).
 	local sqA = player:getSquare()
 	local sqB = target:getSquare()
 	if sqA and sqB then
-		local dist = math.abs(sqA:getX() - sqB:getX()) + math.abs(sqA:getY() - sqB:getY())
-		if dist > 12 then
+		if not ZLCompat.inReachSum(sqA:getX(), sqA:getY(), sqB:getX(), sqB:getY(), 12) then
 			sendServerCommand(player, ZomboLewdConfig.CommandName, "SexDeclined", { reason = "out_of_range" })
 			return
 		end
@@ -304,10 +264,8 @@ ServerCommands.AcceptSex = function(player, args)
 	t[requester:getOnlineID()] = nil
 
 	-- u3: server-side proximity gate for player-player scenes (was client-only).
-	local sqA, sqB = requester:getSquare(), player:getSquare()
-	if not (sqA and sqB) then return end
-	if sqA:getZ() ~= sqB:getZ() then return end
-	if math.abs(sqA:getX() - sqB:getX()) > 3 or math.abs(sqA:getY() - sqB:getY()) > 3 then return end
+	-- u7: same-z + Chebyshev<=3 predicate now defined in ZLCompat.inReach.
+	if not ZLCore.inReach(requester, player) then return end
 
 	Scene.startPlayers(requester, player, args.animationId)
 end
@@ -327,26 +285,19 @@ end
 
 -- u3: the drain kill is server-authoritative in MP. Validates life, proximity,
 -- and a once-per-target marker; also drops the clothing snapshot of the dead.
+-- u7: all of that moved into ZLCore.drain (shared with the SP completion path
+-- in ApplyBasicTraits). The once-per-target marker is modData (zomboLewdDrained),
+-- never a client-side table, so the dedicated server reads the same truth.
 ServerCommands.Drain = function(player, args)
 	if not player or player:isDead() then return end
 	if not (args and args.id) then return end
-	local zombie = ZombieHandler.FindByOnlineId(args.id)
-	if not zombie or zombie:isDead() then return end
 	-- u4: MP drain must never damage/kill a living A-Life shell: with
 	-- serverHealthScale=0.06 (~3 HP) a single kill command drops the shell
 	-- for every client. The kill belongs to A-Life, not to ZomboLewd.
-	if livingAlifeShell(zombie) then return end
-	local md = zombie:getModData()
-	if md.zomboLewdDrained == true then return end
-	local sqA, sqB = player:getSquare(), zombie:getSquare()
-	if not (sqA and sqB) then return end
-	if sqA:getZ() ~= sqB:getZ() then return end
-	if math.abs(sqA:getX() - sqB:getX()) > 3 or math.abs(sqA:getY() - sqB:getY()) > 3 then return end
-	md.zomboLewdDrained = true
-	md.zomboLewdClothes = nil
-	pcall(zombie.setFakeDead, zombie, true)
-	pcall(zombie.Kill, zombie, player)
-	pcall(zombie.setVariable, zombie, "MustDie", false)
+	-- This refusal is MP-transport-specific (other clients hold a copy);
+	-- the SP caller omits refuseLivingShell — see ZLCore.drain's comment.
+	ZLCore.drain(player, ZombieHandler.FindByOnlineId(args.id),
+		{ refuseLivingShell = true })
 end
 
 -- u3: necro lease. The client reanimates its local copy for visuals; the server
@@ -356,10 +307,8 @@ ServerCommands.NecroStart = function(player, args)
 	if not (args and args.id) then return end
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
 	if not zombie then return end
-	local sqA, sqB = player:getSquare(), zombie:getSquare()
-	if not (sqA and sqB) then return end
-	if sqA:getZ() ~= sqB:getZ() then return end
-	if math.abs(sqA:getX() - sqB:getX()) > 3 or math.abs(sqA:getY() - sqB:getY()) > 3 then return end
+	-- u7: same-z + Chebyshev<=3 proximity gate via the shared predicate.
+	if not ZLCore.inReach(player, zombie) then return end
 	local okR, rz = pcall(zombie.reanimate, zombie)
 	if okR and rz then zombie = rz end
 	local md = zombie:getModData()

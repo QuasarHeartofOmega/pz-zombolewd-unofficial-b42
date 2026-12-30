@@ -497,9 +497,21 @@ end
 function ZombieHandler.ForceSubdue(zombie)
     if zombie == nil then return end
     if type(zombie.isDead) == "function" and zombie:isDead() then return end
-    local GuardCompat = _G.ZomboLewdProjectAlife
-    if GuardCompat ~= nil and type(GuardCompat.isCorpse) == "function" and GuardCompat.isCorpse(zombie) then
-        return
+    -- u7 (problem 11, dup b): the corpse guard must NOT depend on the
+    -- client-only global _G.ZomboLewdProjectAlife — a dedicated server never
+    -- sees it, so the same body passed the guard there but not on the client.
+    -- One shared predicate now (ZLCore over ZLCompat.isDeadShell); the old
+    -- global path remains only as a fallback when ZLCore is somehow absent.
+    local core = _G.ZLCore
+    if core ~= nil and type(core.isDeadShell) == "function" then
+        if core.isDeadShell(zombie) then
+            return
+        end
+    else
+        local GuardCompat = _G.ZomboLewdProjectAlife
+        if GuardCompat ~= nil and type(GuardCompat.isCorpse) == "function" and GuardCompat.isCorpse(zombie) then
+            return
+        end
     end
     local modData = zombie:getModData()
 
@@ -549,25 +561,44 @@ local function _isPassive(zombie)
         and (zombie:isProne() or zombie:isKnockedDown())
 end
 
---- Публичное связывание: в мультиплеере действие выполняется сервером
--- (авторитетно), в одиночной игре — сразу локально.
-function ZombieHandler.Subdue(zombie, consensual)
+--- Публично: связывание через общее ядро (u7, проблема 11).
+-- В мультиплеере клиент отправляет команду (сервер прогонит тот же ZLCore);
+-- в одиночной игре серверных команд нет, поэтому тот же самый ZLCore.subdue
+-- выполняется напрямую — гейты и эскалация идентичны MP.
+-- opts.maintain = служебное повторное удержание, эскалацию не делает никогда.
+function ZombieHandler.Subdue(zombie, consensual, opts)
+    local maintain = (type(opts) == "table" and opts.maintain) or nil
     if isClient() then
         sendClientCommand(getPlayer(), ZomboLewdConfig.CommandName, "Subdue",
-            { id = zombie:getOnlineID(), consensual = consensual == true or nil })
+            { id = zombie:getOnlineID(),
+              consensual = consensual == true or nil,
+              maintain = maintain })
     else
-        ZombieHandler.ForceSubdue(zombie)
+        local core = _G.ZLCore
+        if core ~= nil and type(core.subdue) == "function" then
+            -- getPlayer() is nil on a dedicated server; ZLCore then applies
+            -- exactly the old direct-ForceSubdue semantics (no reach probe,
+            -- no escalation for maintenance calls).
+            core.subdue(getPlayer(), zombie, consensual, { maintain = maintain })
+        else
+            ZombieHandler.ForceSubdue(zombie)
+        end
     end
 end
 
---- Освобождение зомби (отмена связывания).
+--- Освобождение зомби (отмена связывания) — то же ядро, что и в MP-команде.
 function ZombieHandler.Release(zombie)
     if isClient() then
         sendClientCommand(getPlayer(), ZomboLewdConfig.CommandName, "Release",
             { id = zombie:getOnlineID() })
         return
     end
-    ZombieHandler.ForceRelease(zombie)
+    local core = _G.ZLCore
+    if core ~= nil and type(core.release) == "function" then
+        core.release(getPlayer(), zombie)
+    else
+        ZombieHandler.ForceRelease(zombie)
+    end
 end
 
 --- Авторитетное освобождение (вызывается на сервере / в одиночной игре).
@@ -593,7 +624,17 @@ end
 
 --не даёт вставить связанным зомби
 local function _ZLOnZombieUpdate(zombie)
-    if isServer() then return end
+    -- u7 (problem 11, hypothesis a CONFIRMED): isServer() is TRUE in
+    -- single-player (SP is the embedded server), so the old unconditional
+    -- isServer() early-return killed the re-apply loop in SP entirely:
+    -- a tied zombie that stood up was never re-tied, unlike MP where the
+    -- client runs this handler and sends the Subdue command. Now the handler
+    -- skips ONLY the dedicated server — detected by the absent local player
+    -- (getPlayer() returns nil on a dedicated server, both there and on MP
+    -- clients it returns the local player; MP clients also have isServer()
+    -- false). On a dedicated server the hold keeps working as before through
+    -- the client-driven Subdue commands.
+    if isServer() and getPlayer() == nil then return end
     if zombie:getVariableBoolean("AnimInProgress") then
         return
     end
@@ -622,7 +663,9 @@ local function _ZLOnZombieUpdate(zombie)
     if now - (md.zomboLewdSubdueAt or 0) >= REAPPLY_COOLDOWN_MS then
         -- ставим метку и на клиенте, чтобы не слать команду каждый тик
         md.zomboLewdSubdueAt = now
-        ZombieHandler.Subdue(zombie)
+        -- u7: maintenance re-apply, never a fresh provocation (consensual
+        -- tie-ups would otherwise lose reputation again in SP and MP).
+        ZombieHandler.Subdue(zombie, nil, { maintain = true })
     end
 end
 

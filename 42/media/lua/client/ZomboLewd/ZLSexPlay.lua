@@ -23,10 +23,29 @@ local DefaultPositions = {
 
 --- Notify the (dedicated) server about scene lifecycle so it can mirror the
 -- zombie animation to every other client and keep it alive server-side.
+-- u7 (problems 11 + 4): in SP this used to be a silent no-op — client commands
+-- never reach ServerCommands in single-player, so every business side effect
+-- that lived there (reputation escalation, scene lease) was MP-only. Now the
+-- SP branch calls the SHARED AUTHORITY CORE directly (goal A: transport decides
+-- where, the core decides what). It is deliberately NOT a loopback into
+-- ServerCommands (goal D forbidden): those handlers carry network transport
+-- (broadcasts, relay) and resolve targets by command args.
 local function notifyScene(command, args)
     if isClient() then
         sendClientCommand(getPlayer(), ZomboLewdConfig.CommandName, command, args)
+        return
     end
+    local core = _G.ZLCore
+    if core == nil then return end
+    if command == "SceneStart" then
+        core.startScene(getPlayer(), args)
+    elseif command == "SceneEnd" then
+        core.endScene(getPlayer(), args)
+    end
+    -- NecroStart/NecroEnd keep no SP analogue: their whole job is to keep the
+    -- SERVER copy of a networked body from being culled mid-scene (reanimate +
+    -- zomboLewdNecroLease); in SP the single local object is already the
+    -- authority and the scene runner drives it directly.
 end
 
 -- u6: nil-safe option read (same pattern as ApplyBasicTraits): ModOptions may
@@ -212,7 +231,12 @@ local function runZombieScene(player, targetZombie, selectedAnimation, necro, re
             ZombieHandler.Release(zomb)
         else
             -- Связанный зомби/НПС (или обычный зомби) остаётся связанным.
-            ZombieHandler.Subdue(zomb)
+            -- u7: consensual is passed through so the re-tie of a CONSENTING
+            -- shell no longer re-escalates reputation (it used to send the
+            -- Subdue command without the flag, contradicting u6's
+            -- consensual/forced split; forced re-ties keep provoking exactly
+            -- as before, identically in SP and MP).
+            ZombieHandler.Subdue(zomb, consensual)
         end
         -- A-Life НПС — живой человек: возвращаем одежду, снятую при Subdue.
         local md = type(zomb.getModData) == "function" and zomb:getModData() or nil

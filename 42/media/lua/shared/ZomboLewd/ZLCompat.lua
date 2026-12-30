@@ -106,5 +106,100 @@ function ZLCompat.sameIdentity(uidA, genA, uidB, genB)
     return uidA == uidB and genA == genB
 end
 
+--------------------------------------------------------------------------------
+-- u7 (problem 11): the single source-of-truth gates for SP/MP parity.
+-- Every gate the MP server enforced and single-player skipped is defined HERE
+-- as a pure function (plain values in, boolean out) so client, dedicated
+-- server and SP all share one implementation. ZLCore collects the engine
+-- values and calls these.
+--------------------------------------------------------------------------------
+
+-- Command-layer proximity radius in tiles (Chebyshev, same z level). Matches
+-- the u6 gates that previously lived only in ZomboLewdServerCommands.lua.
+ZLCompat.COMMAND_REACH = 3
+
+-- Command reach gate: same z + Chebyshev distance <= radius. Any nil/NaN
+-- coordinate fails closed (the old server inReach rejected nil squares).
+function ZLCompat.inReach(ax, ay, az, bx, by, bz, radius)
+    if not (num(ax) and num(ay) and num(az) and num(bx) and num(by) and num(bz)) then
+        return false
+    end
+    if az ~= bz then return false end
+    local r = radius or ZLCompat.COMMAND_REACH
+    return math.abs(ax - bx) <= r and math.abs(ay - by) <= r
+end
+
+-- Ask-distance gate for player-player proposals (Build 41-era semantics):
+-- Manhattan sum, z-agnostic. Kept separate from inReach on purpose: swapping
+-- the metric would silently change how far apart two players may propose.
+function ZLCompat.inReachSum(ax, ay, bx, by, maxSum)
+    if not (num(ax) and num(ay) and num(bx) and num(by)) then return true end
+    local s = maxSum or 12
+    return math.abs(ax - bx) + math.abs(ay - by) <= s
+end
+
+-- A-Life body marker (mirrors the old client-side Compat.isCorpse gate):
+-- a body only counts when it carries Project A-Life ownership marks at all.
+local function alifeBody(md)
+    return type(md) == "table"
+        and (md.ProjectALifeOwned == true or md.ProjectALifeUID ~= nil
+            or md.ProjectALifeCorpseOf ~= nil)
+end
+
+-- Dead/corpse-like A-Life body — the ONE definition of what the old
+-- client-side Compat.isCorpse computed (CorpseOf marker, isDead, fake-dead,
+-- grapple reanimation, Speech.alive()==false). flags carries plain booleans;
+-- a nil field means "method missing / call failed" and NEVER disqualifies,
+-- exactly like the pcall fallbacks in the two old implementations.
+--   flags = { dead=, fakeDead=, grappleOnly=, speechAlive= }
+function ZLCompat.isDeadShell(md, flags)
+    if not alifeBody(md) then return false end
+    if md.ProjectALifeCorpseOf ~= nil then return true end
+    local f = flags or {}
+    if f.dead == true then return true end
+    if f.fakeDead == true then return true end
+    if f.grappleOnly == true then return true end
+    if f.speechAlive == false then return true end
+    return false
+end
+
+-- Living A-Life shell — the ONE definition replacing the old server-side
+-- livingAlifeShell(). u7 note on Speech.alive: the client-side isCorpse
+-- consulted Speech.alive, the server-side copy did not. The divergence was an
+-- oversight, not policy: a body A-Life's Speech reports as dead is not a
+-- living shell for escalation or drain either. The flag therefore feeds this
+-- predicate too; when Speech is unavailable (dedicated without that module,
+-- flag nil) behaviour is identical to the old server copy.
+function ZLCompat.isLivingShell(md, flags)
+    if type(md) ~= "table" then return false end
+    if md.ProjectALifeOwned ~= true and md.ProjectALifeUID == nil then return false end
+    if md.ProjectALifeCorpseOf ~= nil then return false end
+    local f = flags or {}
+    if f.dead == true then return false end
+    if f.fakeDead == true then return false end
+    if f.grappleOnly == true then return false end
+    if f.speechAlive == false then return false end
+    return true
+end
+
+-- Reputation escalation gate (problem 4): a FORCED (not consensual) action
+-- against a LIVING shell provokes Reputation.onPlayerProvoked. Maintenance
+-- re-binds are filtered out by the caller (ZLCore), never here.
+function ZLCompat.mayEscalate(consensual, isShell)
+    if consensual then return false end
+    return isShell == true
+end
+
+-- Scene lease marker (u6 transport, u7: written through ZLCore so SP and the
+-- dedicated server share it). modData, not a client global — requirement C.
+function ZLCompat.sceneLeaseHeld(md)
+    return type(md) == "table" and md.zomboLewdSceneLease == true
+end
+
+-- Once-per-target drain marker, modData-based (dedicated-safe).
+function ZLCompat.drainSpent(md)
+    return type(md) == "table" and md.zomboLewdDrained == true
+end
+
 _G.ZLCompat = ZLCompat
 return ZLCompat

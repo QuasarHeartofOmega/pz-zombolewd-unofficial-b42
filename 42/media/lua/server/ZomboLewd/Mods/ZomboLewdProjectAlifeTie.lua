@@ -24,6 +24,11 @@ local FORCED_REASONS = {
 local loggedRefusal = {}
 
 local okZH, ZombieHandler = pcall(require, "ZomboLewd/ZomboLewdZombieHandler")
+-- u7 (problem 11): the scene-lease marker is read through the shared pure
+-- predicate (SH/ZLCompat.sceneLeaseHeld) and WRITTEN by the shared core
+-- (ZLCore.startScene/endScene), so the flag exists in modData in every world
+-- — MP server, dedicated, and SP — not only behind the client-only global.
+local okZLC, ZLCompat = pcall(require, "ZomboLewd/ZLCompat")
 
 --- Whether this shell must not be unloaded. Both the synced variable and the
 --- persistent modData are checked, because depending on the state (A-Life
@@ -42,7 +47,9 @@ local function shellIsProtected(shell)
             if md.isSubdued == true then return true end
             -- u6: server-side scene lease marker. _G.ZomboLewdProjectAlife is
             -- client-only, so on a dedicated server this is the isHeld guard.
-            if md.zomboLewdSceneLease == true then return true end
+            -- u7: same predicate shared with ZLCore (SH/ZLCompat.sceneLeaseHeld),
+            -- the modData flag is written via the core in every world.
+            if okZLC and ZLCompat and ZLCompat.sceneLeaseHeld(md) then return true end
         end
     end
     -- u4: a shell leased by a running ZomboLewd scene must not be dehydrated
