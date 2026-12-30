@@ -97,7 +97,7 @@ H.check(C.isDeadShell(owned, { dead = true }) == true, "11: dead owner is a corp
 H.check(C.isDeadShell(uidmd, { fakeDead = true }) == true, "11: fake-dead uid body is a corpse shell")
 H.check(C.isDeadShell(uidmd, { grappleOnly = true }) == true, "11: grapple body is a corpse shell")
 H.check(C.isDeadShell({ ProjectALifeCorpseOf = "x" }, {}) == true, "11: CorpseOf alone counts (old isCorpse gate)")
-H.check(C.isDeadShell(owned, { speechAlive = false }) == true, "11: Speech.alive=false corpse (old client-only check shared)")
+H.check(C.isDeadShell(owned, { speechAlive = false }) == true, "11: Speech.alive=false corpse (shared now)")
 H.check(C.isDeadShell({}, { dead = true }) == false, "11: plain zombie never an A-Life corpse shell")
 H.check(C.isDeadShell(owned, { dead = false, fakeDead = false, speechAlive = true }) == false,
     "11: living marks are not a corpse shell")
