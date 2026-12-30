@@ -347,8 +347,10 @@ end
 -- the uid+generation identity matches (nil==nil covers plain zombies).
 local function heldStillInWorld(zombie)
     if zombie == nil then return false end
-    if type(zombie.isExistInTheWorld) ~= "function" then return true end
-    local ok, inWorld = pcall(zombie.isExistInTheWorld, zombie)
+    local ok, inWorld = pcall(function()
+        if type(zombie.isExistInTheWorld) ~= "function" then return true end
+        return zombie:isExistInTheWorld() == true
+    end)
     if not ok then return true end -- cannot tell; keep the old behaviour
     return inWorld == true
 end
@@ -379,13 +381,18 @@ local function onTick()
     local rebinds = nil
     for zombie, entry in pairs(Compat._held) do
         if not heldStillInWorld(zombie) then
-            -- u4: ONE rebind attempt; no identity match -> release the lease.
-            local newZombie, newMd = rebindHeld(zombie, entry)
-            if newZombie ~= nil then
-                if rebinds == nil then rebinds = {} end
-                table.insert(rebinds, { old = zombie, new = newZombie, entry = entry, md = newMd })
-            else
+            -- u4: an expired lease is released, never rebound.
+            if not entry.persistent and nowMs() >= (entry.untilMs or 0) then
                 Compat.release(zombie)
+            else
+                -- u4: ONE rebind attempt; no identity match -> release the lease.
+                local newZombie, newMd = rebindHeld(zombie, entry)
+                if newZombie ~= nil then
+                    if rebinds == nil then rebinds = {} end
+                    table.insert(rebinds, { old = zombie, new = newZombie, entry = entry, md = newMd })
+                else
+                    Compat.release(zombie)
+                end
             end
         elseif entry.persistent then
             local okDead, dead = pcall(zombie.isDead, zombie)

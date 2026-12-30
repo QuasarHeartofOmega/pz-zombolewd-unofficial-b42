@@ -39,6 +39,15 @@
   оригинала или другая площадка.
 - Держать резервную копию кода вне GitHub.
 
+## 4.0.0-u5 (Beta)
+### Fixed
+- Статическое ревью u4: pcall-обёртка в heldStillInWorld; истёвшая непостоянная аренда
+  освобождается до ребайнда; findCacheCompat re-require валидирует cacheFresh/sameIdentity;
+  лимит кэша FindByOnlineId 256 записей; zombiesOnSquare дедупликация; clickWorldPoint
+  полностью в pcall; playCustomWithZombie отвергает IsoDeadBody на входе.
+- CI: asset guard больше не валится на docs/ProjectALifeNPCs.zip (легитимный архив аудита
+  из базового коммита) — исключение точное, все прочие бинарники/zip по-прежнему запрещены.
+
 ## 4.0.0-u4 (Beta)
 ### Fixed
 - Аудит A-Life переведён на 1.5.6 (zip в docs/): выводы v1.0.0 инвертированы — AIFence, TalkRowHook,

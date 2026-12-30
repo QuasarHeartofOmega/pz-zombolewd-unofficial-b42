@@ -94,10 +94,11 @@ end
 -- u4: the old helper returned the FIRST zombie it met, which is arbitrary when
 -- several share a square; callers rank the candidates by distance instead.
 local function zombiesOnSquare(square)
-  local result = {}
+  local result, seen = {}, {}
   if not square then return result end
   local function add(z)
-    if z ~= nil and instanceof(z, "IsoZombie") and not isDeadOrCorpse(z) then
+    if z ~= nil and not seen[z] and instanceof(z, "IsoZombie") and not isDeadOrCorpse(z) then
+      seen[z] = true
       table.insert(result, z)
     end
   end
@@ -150,7 +151,7 @@ local function clickWorldPoint(z)
     if okReq then conversion = mod end
   end
   if type(conversion) ~= "table" or type(conversion.ToWorld) ~= "function" then return nil end
-  local ok, wx, wy = pcall(conversion.ToWorld, getMouseX(), getMouseY(), z or 0)
+  local ok, wx, wy = pcall(function() return conversion.ToWorld(getMouseX(), getMouseY(), z or 0) end)
   if ok and type(wx) == "number" and type(wy) == "number" then return wx, wy end
   return nil
 end

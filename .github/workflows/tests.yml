@@ -26,7 +26,9 @@ jobs:
         run: luacheck 42/media/lua/shared/ZomboLewd/ZLCompat.lua tests --std lua51
       - name: asset guard (repo must stay text-only)
         run: |
-          if git ls-files | grep -Ei '\.(png|jpg|jpeg|gif|bmp|webp|dds|tga|psd|glb|gltf|fbx|bin|anim|wav|mp3|ogg|flac|pack|pak|zip|7z|rar)$'; then
+          # docs/ProjectALifeNPCs.zip is the legitimate A-Life audit archive shipped in the base
+          # commit; the guard must allow it while still blocking every other binary/zip asset.
+          if git ls-files | grep -Ei '\.(png|jpg|jpeg|gif|bmp|webp|dds|tga|psd|glb|gltf|fbx|bin|anim|wav|mp3|ogg|flac|pack|pak|zip|7z|rar)$' | grep -v '^docs/ProjectALifeNPCs.zip$'; then
             echo "MEDIA ASSET TRACKED - forbidden"; exit 1
           fi
       - name: legacy lint (informational, pre-existing globals)

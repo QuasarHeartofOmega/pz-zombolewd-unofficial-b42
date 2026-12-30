@@ -404,7 +404,10 @@ local function findCacheCompat()
         return compat
     end
     local ok, mod = pcall(require, "ZomboLewd/ZLCompat")
-    if ok and type(mod) == "table" then return mod end
+    if ok and type(mod) == "table" and type(mod.cacheFresh) == "function"
+            and type(mod.sameIdentity) == "function" then
+        return mod
+    end
     return nil
 end
 
@@ -459,6 +462,11 @@ function ZombieHandler.FindByOnlineId(id)
             local uid, gen = nil, nil
             if okMd and type(md) == "table" then
                 uid, gen = md.ProjectALifeUID, md.ProjectALifeGeneration
+            end
+            if findCache[id] == nil then
+                local n = 0
+                for _ in pairs(findCache) do n = n + 1 end
+                if n >= 256 then findCache = {} end
             end
             findCache[id] = { zombie = z, at = now, uid = uid, gen = gen }
             return z

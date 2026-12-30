@@ -416,6 +416,7 @@ end
 -- @return true when a scene has been started
 function ZLSexPlay.playCustomWithZombie(player, zombie, animId, opts)
     if not player or not zombie then return false end
+    if instanceof(zombie, "IsoDeadBody") then return false end
     if type(player.isFemale) == "function" and type(zombie.isFemale) == "function" then
         if not player:isFemale() and not zombie:isFemale() then
             player:Say(getText("IGUI_Phrase_same_sex"))
