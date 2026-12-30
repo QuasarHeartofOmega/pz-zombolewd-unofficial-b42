@@ -208,11 +208,11 @@ H.check(kh:find("if refuseNeedRope() then return end", 1, true) ~= nil,
 -- UI labels for the new rows/options exist in BOTH shipped translations
 -- (a missing key shows the raw key in the menu).
 for _, lang in ipairs({ "EN", "RU" }) do
-    local cm = readAll("42/media/lua/shared/Translate/" .. lang .. "/ContextMenu.json")
-    local ig = readAll("42/media/lua/shared/Translate/" .. lang .. "/IG_UI.json")
-    H.check(cm:find('"ContextMenu_Untie"', 1, true) ~= nil, lang .. ": untie label exists")
-    H.check(ig:find('"IGUI_RequireRopeForScene"', 1, true) ~= nil, lang .. ": option label exists")
-    H.check(ig:find('"IGUI_Phrase_need_rope"', 1, true) ~= nil, lang .. ": refusal phrase exists")
+    local ctxJson = readAll("42/media/lua/shared/Translate/" .. lang .. "/ContextMenu.json")
+    local iguiJson = readAll("42/media/lua/shared/Translate/" .. lang .. "/IG_UI.json")
+    H.check(ctxJson:find('"ContextMenu_Untie"', 1, true) ~= nil, lang .. ": untie label exists")
+    H.check(iguiJson:find('"IGUI_RequireRopeForScene"', 1, true) ~= nil, lang .. ": option label exists")
+    H.check(iguiJson:find('"IGUI_Phrase_need_rope"', 1, true) ~= nil, lang .. ": refusal phrase exists")
 end
 
 H.finish()
