@@ -13,44 +13,43 @@ local ZomboLewdConfig = ZomboLewdConfig
 -- Localization
 local getText         = getText
 
--- Cached client reference
-local zombolewdClient = nil
-
 -- ===== Action Dispatchers =====
+-- u6: the MP spawn commands had no server handlers (client sends were a no-op).
+-- Spawn only where the modules actually run: singleplayer or on the server.
 
---- Send or execute the "SpawnIsoZombieSurvivor" action
+--- Execute the "SpawnIsoZombieSurvivor" action
 local function spawnIsoZombieSurvivor(worldObjs, player)
-    if isClient() then
-        zombolewdClient.Callbacks:sendClientCommand("SpawnIsoZombieSurvivor")
-    else
+    if isServer() then
         ZomboLewdConfig.Modules.SpawnIsoZombieSurvivor(worldObjs, player)
+    else
+        print("Debug spawn available only in singleplayer or on server")
     end
 end
 
---- Send or execute the "SpawnIsoPlayerSurvivor" action
+--- Execute the "SpawnIsoPlayerSurvivor" action
 local function spawnIsoPlayerSurvivor(worldObjs, player)
-    if isClient() then
-        zombolewdClient.Callbacks:sendClientCommand("SpawnIsoPlayerSurvivor")
-    else
+    if isServer() then
         ZomboLewdConfig.Modules.SpawnIsoPlayerSurvivor(worldObjs, player)
+    else
+        print("Debug spawn available only in singleplayer or on server")
     end
 end
 
---- Send or execute the "SpawnIsoSurvivor" action
+--- Execute the "SpawnIsoSurvivor" action
 local function spawnIsoSurvivor(worldObjs, player)
-    if isClient() then
-        zombolewdClient.Callbacks:sendClientCommand("SpawnIsoSurvivor")
-    else
+    if isServer() then
         ZomboLewdConfig.Modules.SpawnIsoSurvivor(worldObjs, player)
+    else
+        print("Debug spawn available only in singleplayer or on server")
     end
 end
 
---- Send or execute the "spawnZombie" action
+--- Execute the "spawnZombie" action
 local function spawnZombie(worldObjs, player)
-    if isClient() then
-        zombolewdClient.Callbacks:sendClientCommand("spawnZombie")
-    else
+    if isServer() then
         ZomboLewdConfig.Modules.SpawnZombie(worldObjs, player)
+    else
+        print("Debug spawn available only in singleplayer or on server")
     end
 end
 
@@ -62,11 +61,6 @@ return function(contextMenuAPI, player, context, worldObjs)
     local options = PZAPI.ModOptions:getOptions("ZomboLewdFramework")
     if not options:getOption("box_debug"):getValue() then
         return
-    end
-
-    -- Cache ZomboLewd client on first invocation
-    if zombolewdClient == nil then
-        zombolewdClient = contextMenuAPI.Client
     end
 
     -- Main debug menu entry

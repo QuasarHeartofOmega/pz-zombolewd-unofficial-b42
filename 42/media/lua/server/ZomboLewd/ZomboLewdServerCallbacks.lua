@@ -31,14 +31,6 @@ local function onClientCommand(module, command, player, args)
 	end
 end
 
---- Sends server commands to all the clients
--- @param command string should be the name of the command located in the client's ZomboLewdCommands
-function Callbacks:sendServerCommand(command, ...)
-	if not isServer() then return end
-
-	sendServerCommand(CommandName, command, {...})
-end
-
 --- Hook up event listeners
 Events.OnClientCommand.Add(onClientCommand)
 

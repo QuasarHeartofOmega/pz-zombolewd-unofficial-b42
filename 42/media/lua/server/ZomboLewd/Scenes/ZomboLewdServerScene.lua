@@ -58,6 +58,8 @@ function Scene.startZombie(requester, args)
         at    = getTimestampMs(),
         durMs = type(args.durationMs) == "number" and args.durationMs or 30000,
     }
+    -- u6: server-visible lease marker for the A-Life dehydrate guard (Tie.lua).
+    modData.zomboLewdSceneLease = true
 
     -- u2: coordinates come from a client. Never move a server entity out of interaction range.
     local rsq = requester and requester:getSquare()
@@ -92,6 +94,7 @@ function Scene.stopZombie(args)
     if not zombie then return end
 
     zombie:getModData().zomboLewdScene = nil
+    zombie:getModData().zomboLewdSceneLease = nil
     if zombie:getVariableBoolean("isSubdued") then
         zombie:setBumpType("onback")
     else
@@ -154,6 +157,7 @@ local function onZombieUpdate(zombie)
     local nowMs = getTimestampMs()
     if nowMs - (scene.at or 0) > (scene.durMs or 30000) then
         md.zomboLewdScene = nil
+        md.zomboLewdSceneLease = nil
         return
     end
     if zombie:getBumpType() == scene.anim then return end

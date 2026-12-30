@@ -2,7 +2,6 @@ ZomboLewdConfig = {
 	CommandName = "ZomboLewd",
 	IconImageExtension = ".png",
 	DefaultSexDuration = 300,
-	SubduedZombies = 0,
 	Modules = {},
 	keyBind   = nil,
 	checkBox  = nil,

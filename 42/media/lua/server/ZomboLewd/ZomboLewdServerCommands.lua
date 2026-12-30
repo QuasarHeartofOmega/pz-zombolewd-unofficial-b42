@@ -46,13 +46,34 @@ local function escalateProvoked(player, zombie)
 	end
 end
 
+-- u6: proximity gates (same-z + Chebyshev <= 3 tiles) for every zombie-affecting
+-- command. id-based commands check the server-authoritative zombie square;
+-- coordinate-based commands check the client-supplied args against the requester.
+local function inReach(sqA, sqB)
+	if not (sqA and sqB) then return false end
+	if sqA:getZ() ~= sqB:getZ() then return false end
+	return math.abs(sqA:getX() - sqB:getX()) <= 3 and math.abs(sqA:getY() - sqB:getY()) <= 3
+end
+
+local function argsInRange(player, args)
+	local rsq = player and player:getSquare()
+	if rsq and type(args.x) == "number" and type(args.y) == "number" and type(args.z) == "number" then
+		return args.z == rsq:getZ()
+			and math.abs(args.x - rsq:getX()) <= 3
+			and math.abs(args.y - rsq:getY()) <= 3
+	end
+	return true
+end
+
 ServerCommands.Subdue = function(player, args)
 	if not (args and args.id) then return end
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
 	if zombie and not zombie:isDead() then
+		if not inReach(player and player:getSquare(), zombie:getSquare()) then return end
 		-- u4: subdue is the forced-scene / tie path: a living A-Life shell is a
 		-- provoked NPC (Reputation.onPlayerProvoked), not a stray zombie.
-		escalateProvoked(player, zombie)
+		-- u6: the consensual dialog flow subdues without provoking.
+		if not args.consensual then escalateProvoked(player, zombie) end
 		ZombieHandler.ForceSubdue(zombie)
 		-- u3: the client copy never got isSubdued; rope was spent for nothing.
 		sendServerCommand(ZomboLewdConfig.CommandName, "Subdue", { id = args.id })
@@ -63,6 +84,7 @@ ServerCommands.Release = function(player, args)
 	if not (args and args.id) then return end
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
 	if zombie then
+		if not inReach(player and player:getSquare(), zombie:getSquare()) then return end
 		ZombieHandler.ForceRelease(zombie)
 		-- u3: clients never learned the result; mirror it to every client.
 		sendServerCommand(ZomboLewdConfig.CommandName, "Release", { id = args.id })
@@ -75,6 +97,7 @@ ServerCommands.UpdateSubdued = function(player, args)
 	if not (args and args.id) then return end
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
 	if zombie and not zombie:isDead() then
+		if not inReach(player and player:getSquare(), zombie:getSquare()) then return end
 		ZombieHandler.UpdateSubdued(zombie)
 	end
 end
@@ -88,11 +111,14 @@ ServerCommands.SceneStart = function(player, args)
 	if (args.kind or "") == "player" then
 		return
 	end
-	-- u4: server-side scene start with a living A-Life shell (the server half
-	-- of the StartSceneWith flow) escalates reputation like Subdue does.
+	-- u6: reject out-of-range coordinates and far-away targets (teleport vector).
+	if not argsInRange(player, args) then return end
 	local sceneZombie = ZombieHandler.FindByOnlineId(args.targetId)
 	if sceneZombie ~= nil and not sceneZombie:isDead() then
-		escalateProvoked(player, sceneZombie)
+		if not inReach(player:getSquare(), sceneZombie:getSquare()) then return end
+		-- u4: forced scene start escalates reputation like Subdue does.
+		-- u6: consensual (dialog) scenes never provoke.
+		if not args.consensual then escalateProvoked(player, sceneZombie) end
 	end
 	Scene.startZombie(player, args)
 end
@@ -105,6 +131,7 @@ ServerCommands.RestoreState = function(player, args)
 	if not (args and args.id) then return end
 	local zombie = ZombieHandler.FindByOnlineId(args.id)
 	if zombie == nil or zombie:isDead() then return end
+	if not inReach(player:getSquare(), zombie:getSquare()) then return end
 
 	local md = type(zombie.getModData) == "function" and zombie:getModData() or nil
 	local tied = false
@@ -181,6 +208,7 @@ end
 ServerCommands.RestoreCorpse = function(player, args)
 	if not player or player:isDead() then return end
 	if not (args and args.x ~= nil and args.y ~= nil and args.z ~= nil) then return end
+	if not argsInRange(player, args) then return end
 	local sq = getCell():getGridSquare(args.x, args.y, args.z)
 	if not sq then return end
 	local okC, CorpseRepair = pcall(require, "ZomboLewd/ZomboLewdCorpseRepair")

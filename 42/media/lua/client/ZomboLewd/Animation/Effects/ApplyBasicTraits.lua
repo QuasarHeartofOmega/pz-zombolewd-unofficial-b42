@@ -99,28 +99,28 @@ table.insert(ActionEvents.Update, function(action)
 
 				if otherCharacter ~= character and character:hasTrait(ZombolewdRegistries.Misogynist) then
 					if otherCharacter:isFemale() then
-						stress = stress +0.002
-						unhappiness = unhappiness + 0.005
+						stress = stress + ZLCompat.frameDelta(0.002, dt)
+						unhappiness = unhappiness + ZLCompat.frameDelta(0.005, dt)
 					end
 				end
 
 				if otherCharacter ~= character and character:hasTrait(ZombolewdRegistries.Misandrist) then
 					if not otherCharacter:isFemale() then
-						stress = stress +0.002
-						unhappiness = unhappiness + 0.005
+						stress = stress + ZLCompat.frameDelta(0.002, dt)
+						unhappiness = unhappiness + ZLCompat.frameDelta(0.005, dt)
 					end
 				end
 			end
 		end
 
 		if character:hasTrait(ZombolewdRegistries.Sexaddict) then
-			stress = stress -0.002
-			unhappiness = unhappiness - 0.005
+			stress = stress - ZLCompat.frameDelta(0.002, dt)
+			unhappiness = unhappiness - ZLCompat.frameDelta(0.005, dt)
 		end
 		if sceneOptions().fitness then
-			--DebugLog.log("[Zombolewd] Improve Fitness (+0.05) and Strength(+0.02)")
-			character:getXp():AddXP(Perks.Fitness, 0.05)
-			character:getXp():AddXP(Perks.Strength, 0.02)
+			-- u6: XP rates keep the "per tick at 60 fps" meaning, scaled by dt.
+			character:getXp():AddXP(Perks.Fitness, ZLCompat.frameDelta(0.05, dt))
+			character:getXp():AddXP(Perks.Strength, ZLCompat.frameDelta(0.02, dt))
 		end
 		--- Decrease stress/panic/unhappiness (configurable in ModOptionsZomboLewd.lua)
 		--- u4: scaled by real elapsed time, not by frame count.
@@ -128,10 +128,10 @@ table.insert(ActionEvents.Update, function(action)
 		panic = panic - ZLCompat.frameDelta(sceneOptions().panic, dt)
 		unhappiness = unhappiness - ZLCompat.frameDelta(sceneOptions().unhappy, dt)
 		--- Decrease boredom
-		boredom = boredom - 0.002
+		boredom = boredom - ZLCompat.frameDelta(0.002, dt)
 		--- Increase wetness
 		if wetness < 40 then
-			wetness = wetness + 0.1
+			wetness = wetness + ZLCompat.frameDelta(0.1, dt)
 		end	
 		stats:set(CharacterStat.UNHAPPINESS, unhappiness)
 		stats:set(CharacterStat.STRESS,stress)
@@ -282,18 +282,22 @@ end)
 
 
 -- Incremental unhappiness when idle for sex addicts
+-- u6: idle delta is time-based too (per-frame was ~2.4x faster at 144 FPS).
+local idleStatClock = setmetatable({}, { __mode = "k" })
 local function _onPlayerUpdate(character)
-	if not character:isZombie() then 
-		local stats = character:getStats()
-		local unhappiness = stats:get(CharacterStat.UNHAPPINESS)
-
-		if not character:getModData().zomboLewdSexScene then
-			if character:hasTrait(ZombolewdRegistries.Sexaddict) then
-				unhappiness = unhappiness + 0.0002
-				stats:set(CharacterStat.UNHAPPINESS, unhappiness)
-			end			
-		end		
-	end	
+	if character:isZombie() then return end
+	local now = getTimestampMs()
+	local last = idleStatClock[character]
+	idleStatClock[character] = now
+	local dt = last and (now - last) or 0
+	if not character:getModData().zomboLewdSexScene then
+		if character:hasTrait(ZombolewdRegistries.Sexaddict) then
+			local stats = character:getStats()
+			local unhappiness = stats:get(CharacterStat.UNHAPPINESS)
+			unhappiness = unhappiness + ZLCompat.frameDelta(0.0002, dt)
+			stats:set(CharacterStat.UNHAPPINESS, unhappiness)
+		end
+	end
 end
 
 --- Hook up event listeners

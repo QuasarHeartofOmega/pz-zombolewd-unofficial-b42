@@ -37,7 +37,8 @@ ClientCommands.StartSceneWith = function(args)
 	if not zombie or zombie:isDead() then return end
 	local Compat = _G.ZomboLewdProjectAlife
 	if Compat and type(Compat.startLocalScene) == "function" then
-		Compat.startLocalScene(getPlayer(), zombie)
+		-- u6: the dialog flow is consensual: no reputation escalation.
+		Compat.startLocalScene(getPlayer(), zombie, true)
 	end
 end
 

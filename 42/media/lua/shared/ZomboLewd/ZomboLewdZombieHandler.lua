@@ -445,6 +445,10 @@ function ZombieHandler.FindByOnlineId(id)
     if entry ~= nil then
         local zombie = entry.zombie
         if zombie ~= nil and findCacheEntryFresh(entry, now, compat) and findCacheAlive(zombie) then
+            -- u6: pooled IsoZombie objects can be recycled without OnZombieDead
+            -- (streaming); the cached object must still carry the requested id.
+            local okId, zid = pcall(zombie.getOnlineID, zombie)
+            if not okId or zid ~= id then findCache[id] = nil; return nil end
             local okMd, md = pcall(zombie.getModData, zombie)
             if okMd and type(md) == "table" and findCacheSameIdentity(entry, md, compat) then
                 return zombie
@@ -547,10 +551,10 @@ end
 
 --- Публичное связывание: в мультиплеере действие выполняется сервером
 -- (авторитетно), в одиночной игре — сразу локально.
-function ZombieHandler.Subdue(zombie)
+function ZombieHandler.Subdue(zombie, consensual)
     if isClient() then
         sendClientCommand(getPlayer(), ZomboLewdConfig.CommandName, "Subdue",
-            { id = zombie:getOnlineID() })
+            { id = zombie:getOnlineID(), consensual = consensual == true or nil })
     else
         ZombieHandler.ForceSubdue(zombie)
     end

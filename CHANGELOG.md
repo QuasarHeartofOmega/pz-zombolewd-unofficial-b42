@@ -39,6 +39,17 @@
   оригинала или другая площадка.
 - Держать резервную копию кода вне GitHub.
 
+## 4.0.0-u6 (Beta)
+### Fixed
+- MP безопасность: добавлены proximity gates (<=3 тайла, same-z) к Subdue/Release/UpdateSubdued/SceneStart/RestoreState/RestoreCorpse — закрыт вектор телепортации зомби модифицированным клиентом.
+- Кэш FindByOnlineId: hit-ветка теперь перепроверяет OnlineID (защита от object pool reuse при стриминге).
+- Серверный маркер аренды: добавлен md.zomboLewdSceneLease, проверяемый в Tie.lua на dedicated server (isHeld-guard теперь работает в MP).
+- Time-based дельты: все перк-эффекты (XP Fitness/Strength, traits, boredom, wetness, idle-unhappiness) переведены на ZLCompat.frameDelta — эффект одинаков на 30/60/144 FPS.
+- Nil-safe opts: ZLSexPlay теперь использует getOptionValue() с fallback (защита от сбоя регистрации ModOptions).
+- Consent/репутация: согласованные сцены (через диалог) больше не эскалируют репутацию; принудительные — эскалируют как прежде.
+- Debug menu: спавн в MP теперь явно запрещён (серверных обработчиков нет).
+- Dead code: удалены неиспользуемые функции/поля (sendServerCommand, SubduedZombies, scene.timeOut, isOppositeSex, opts параметр).
+
 ## 4.0.0-u5 (Beta)
 ### Fixed
 - Статическое ревью u4: pcall-обёртка в heldStillInWorld; истёвшая непостоянная аренда

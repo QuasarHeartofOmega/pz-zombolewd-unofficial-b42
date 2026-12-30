@@ -332,12 +332,12 @@ end
 --- Start a ZomboLewd scene with a shell on THIS client. Used by the talk
 -- dialogue server handler (single-player) and by the StartSceneWith command
 -- (multiplayer client).
-function Compat.startLocalScene(player, zombie)
+function Compat.startLocalScene(player, zombie, consensual)
     if player == nil or zombie == nil then return false end
     if Compat.isCorpse(zombie) then return false end
     local ok, ZLSexPlay = pcall(require, "ZomboLewd/ZLSexPlay")
     if not ok or ZLSexPlay == nil then return false end
-    return ZLSexPlay.playWithZombie(player, zombie)
+    return ZLSexPlay.playWithZombie(player, zombie, nil, nil, consensual)
 end
 
 -- u4: the stored Lua object can leave the world while the shell lives on:
@@ -430,33 +430,6 @@ if ACTIVE then Events.OnTick.Add(onTick) end
 -- Talk.choose accepts the id (it validates against TalkIntents.choices).
 Compat.OFFER_SEX_ID = "ZLW_OFFER_SEX"
 
---- Determine whether the actor and the NPC are of opposite sex. Unknown gender
---- falls back to "allowed".
-local function isOppositeSex(player, shell, record)
-    if player == nil or type(player.isFemale) ~= "function" then return true end
-    local npcFemale = nil
-    if shell ~= nil and type(shell.isFemale) == "function" then
-        local ok, value = pcall(shell.isFemale, shell)
-        if ok and value ~= nil then npcFemale = value == true end
-    end
-    if npcFemale == nil then
-        local profileId = type(record) == "table" and record.profileId or nil
-        local root = _G.ProjectALife
-        local catalog = type(root) == "table" and root.Catalog or nil
-        local profile = nil
-        if catalog ~= nil and profileId ~= nil and type(catalog.npc) == "function" then
-            local ok, result = pcall(catalog.npc, profileId)
-            if ok then profile = result end
-        end
-        local general = type(profile) == "table" and profile.general or nil
-        if type(general) == "table" and general.female ~= nil then
-            npcFemale = general.female == true or general.female == "true"
-        end
-    end
-    if npcFemale == nil then return true end
-    return player:isFemale() ~= npcFemale
-end
-
 --- Only offer the "ask for sex" line to living NPCs (any gender).
 local function showForOppositeSex(view)
     local shell = type(view) == "table" and view.shell or nil
@@ -533,7 +506,7 @@ local function offerSexHandler(def, record, shell, player)
         -- u3: startLocalScene IS playWithZombie; the old fallback re-ran the same
         -- refused call with side effects (hold/Subdue/knockdown) a second time.
         if type(Compat.startLocalScene) == "function" then
-            pcall(Compat.startLocalScene, player, shell)
+            pcall(Compat.startLocalScene, player, shell, true)
         end
     end
     return line, "answered"

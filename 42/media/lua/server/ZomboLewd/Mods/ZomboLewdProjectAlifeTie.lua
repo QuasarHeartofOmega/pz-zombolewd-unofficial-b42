@@ -38,7 +38,12 @@ local function shellIsProtected(shell)
     end
     if type(shell.getModData) == "function" then
         local ok, md = pcall(shell.getModData, shell)
-        if ok and type(md) == "table" and md.isSubdued == true then return true end
+        if ok and type(md) == "table" then
+            if md.isSubdued == true then return true end
+            -- u6: server-side scene lease marker. _G.ZomboLewdProjectAlife is
+            -- client-only, so on a dedicated server this is the isHeld guard.
+            if md.zomboLewdSceneLease == true then return true end
+        end
     end
     -- u4: a shell leased by a running ZomboLewd scene must not be dehydrated
     -- either - the lease lives on the object (Compat._held), not on isSubdued.

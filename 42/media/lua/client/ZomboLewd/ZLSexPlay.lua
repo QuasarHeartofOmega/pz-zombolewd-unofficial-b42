@@ -29,6 +29,19 @@ local function notifyScene(command, args)
     end
 end
 
+-- u6: nil-safe option read (same pattern as ApplyBasicTraits): ModOptions may
+-- be unregistered at call time, so every lookup falls back to a default.
+local function getOptionValue(name, default)
+    if type(PZAPI) ~= "table" or type(PZAPI.ModOptions) ~= "table" then return default end
+    local ok, opts = pcall(PZAPI.ModOptions.getOptions, PZAPI.ModOptions, "ZomboLewdFramework")
+    if not ok or opts == nil or type(opts.getOption) ~= "function" then return default end
+    local okOpt, opt = pcall(opts.getOption, opts, name)
+    if not okOpt or opt == nil or type(opt.getValue) ~= "function" then return default end
+    local okVal, value = pcall(opt.getValue, opt)
+    if not okVal or value == nil then return default end
+    return value
+end
+
 --- Tell whether the given player is already inside a sex scene.
 function ZLSexPlay.isBusy(player)
     if not player then return false end
@@ -105,14 +118,13 @@ end
 -- is picked and every refusal has passed: hold lease, subdue, dressOnce,
 -- cleanup, MP scene relay. playWithZombie and playCustomWithZombie both use
 -- this single lifecycle (one busy-state owner, no duplicated cleanup).
-local function runZombieScene(player, targetZombie, selectedAnimation, necro, reanimatedCorpse)
+local function runZombieScene(player, targetZombie, selectedAnimation, necro, reanimatedCorpse, consensual)
     local Compat = _G.ZomboLewdProjectAlife
-    local opts = PZAPI.ModOptions:getOptions("ZomboLewdFramework")
     -- u3: lease/subdue only after ALL refusals (same leak class fixed in u2 menus).
     if not necro then
         if Compat and type(Compat.hold) == "function" then Compat.hold(targetZombie) end
         if not targetZombie:getVariableBoolean("isSubdued") then
-            ZombieHandler.Subdue(targetZombie)
+            ZombieHandler.Subdue(targetZombie, consensual)
         end
     end
     local WornedItems       = {}
@@ -120,7 +132,7 @@ local function runZombieScene(player, targetZombie, selectedAnimation, necro, re
     local function dressOnce()
         if dressed then return end
         dressed = true
-        if opts and opts:getOption("box_SUndress"):getValue() then
+        if getOptionValue("box_SUndress", true) then
             ClothHandler.DressUp(player, WornedItems)
         end
     end
@@ -149,7 +161,6 @@ local function runZombieScene(player, targetZombie, selectedAnimation, necro, re
 
     local scene = {
         target   = targetZombie,
-        timeOut  = 0,
         action   = nil,
     }
 
@@ -224,20 +235,19 @@ local function runZombieScene(player, targetZombie, selectedAnimation, necro, re
             Update = function(action)
                 if Compat and type(Compat.refresh) == "function" then Compat.refresh(targetZombie) end
                 if activeSexScenes[player] then
-                    activeSexScenes[player].timeOut = 0
-                    activeSexScenes[player].action  = action
+                    activeSexScenes[player].action = action
                 end
             end,
             Start = function(action)
                 activeSexScenes[player] = scene
                 targetZombie:setVariable("AnimInProgress", true)
-                if opts:getOption("box_SUndress"):getValue() then
+                if getOptionValue("box_SUndress", true) then
                     WornedItems = ClothHandler.Undress(player)
                 end
                 -- ForceSubdue undresses only on the FIRST subdue; after we re-dress
                 -- the NPC at the end of a scene it would stay clothed next time.
                 if not necro then
-                    local zOpt = opts:getOption("Cbox_ZUndress"):getValue()
+                    local zOpt = getOptionValue("Cbox_ZUndress", 3)
                     if zOpt and zOpt ~= 1 then
                         local zmd = type(targetZombie.getModData) == "function" and targetZombie:getModData() or nil
                         if type(zmd) == "table"
@@ -270,6 +280,7 @@ local function runZombieScene(player, targetZombie, selectedAnimation, necro, re
         notifyScene("SceneStart", {
             kind        = "zombie",
             targetId    = targetZombie:getOnlineID(),
+            consensual  = consensual == true or nil,
             animationId = selectedAnimation.id,
             durationMs  = selectedAnimation.actors and selectedAnimation.actors[1]
                 and selectedAnimation.actors[1].stages and selectedAnimation.actors[1].stages[1]
@@ -303,8 +314,9 @@ end
 -- @param player IsoPlayer
 -- @param zombie IsoZombie (must be dead-on-the-ground/subdued or knocked down)
 -- @param positions list of animation-position tags (defaults to ZLSexPlay.DefaultPositions)
+-- @param consensual boolean dialog-consented scene (u6: no reputation escalation)
 -- @return true when a scene has been started
-function ZLSexPlay.playWithZombie(player, zombie, positions, necro)
+function ZLSexPlay.playWithZombie(player, zombie, positions, necro, consensual)
     if not player or not zombie then return false end
     -- Both actors male: never start a scene, show the same-sex warning.
     if type(player.isFemale) == "function" and type(zombie.isFemale) == "function" then
@@ -403,7 +415,7 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro)
     local randomIndex       = ZombRand(1, #availableAnimations + 1)
     local selectedAnimation = availableAnimations[randomIndex]
     if not selectedAnimation then return false end
-    return runZombieScene(player, targetZombie, selectedAnimation, necro, reanimatedCorpse)
+    return runZombieScene(player, targetZombie, selectedAnimation, necro, reanimatedCorpse, consensual)
 end
 
 --- u4: custom-animation zombie scene (merged from ZLRapeZombie). Same lifecycle
@@ -414,7 +426,7 @@ end
 -- @param zombie IsoZombie living/subdued target (corpses are refused here)
 -- @param animId animation id (string) or animation record (table)
 -- @return true when a scene has been started
-function ZLSexPlay.playCustomWithZombie(player, zombie, animId, opts)
+function ZLSexPlay.playCustomWithZombie(player, zombie, animId)
     if not player or not zombie then return false end
     if instanceof(zombie, "IsoDeadBody") then return false end
     if type(player.isFemale) == "function" and type(zombie.isFemale) == "function" then
@@ -444,13 +456,12 @@ function ZLSexPlay.playWithRemote(me, partner, animationId)
     local animationData = AnimationUtils:getCurrentAnimation(animationId)
     if not animationData then return false end
 
-    local opts      = PZAPI.ModOptions:getOptions("ZomboLewdFramework")
     local WornedItems = {}
     local dressed = false
     local function dressOnce()
         if dressed then return end
         dressed = true
-        if opts and opts:getOption("box_SUndress"):getValue() then
+        if getOptionValue("box_SUndress", true) then
             ClothHandler.DressUp(me, WornedItems)
         end
     end
@@ -479,14 +490,13 @@ function ZLSexPlay.playWithRemote(me, partner, animationId)
         {
             Update = function(action)
                 if activeSexScenes[me] then
-                    activeSexScenes[me].timeOut = 0
-                    activeSexScenes[me].action  = action
+                    activeSexScenes[me].action = action
                 end
             end,
             Start = function(action)
-                activeSexScenes[me] = { target = partner, timeOut = 0, action = action }
+                activeSexScenes[me] = { target = partner, action = action }
                 me:setVariable("AnimInProgress", true)
-                if opts:getOption("box_SUndress"):getValue() then
+                if getOptionValue("box_SUndress", true) then
                     WornedItems = ClothHandler.Undress(me)
                 end
             end,
