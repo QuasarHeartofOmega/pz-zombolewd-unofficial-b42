@@ -164,11 +164,12 @@ local function facingSquareCenter(player)
   if not ok or sq == nil then return nil end
   local sx, sy = sq:getX(), sq:getY()
   local fx, fy = sx, sy
-  if type(player.getDir) == "function" and type(IsoDirections) == "table"
-      and type(IsoDirections.getDirectionVector) == "function" then
+  -- u7: B42 IsoDirections exposes dx()/dy() (getDirectionVector does not exist;
+  -- the u4 call targeted a nonexistent API and always fell through).
+  if type(player.getDir) == "function" and type(IsoDirections) == "table" then
     local okDir, dir = pcall(player.getDir, player)
-    if okDir and dir ~= nil then
-      local okVec, dx, dy = pcall(IsoDirections.getDirectionVector, dir)
+    if okDir and dir ~= nil and type(dir.dx) == "function" and type(dir.dy) == "function" then
+      local okVec, dx, dy = pcall(function() return dir:dx(), dir:dy() end)
       if okVec and type(dx) == "number" and type(dy) == "number" then
         fx, fy = sx + dx, sy + dy
       end
@@ -205,30 +206,53 @@ local function resolveContext(worldObjects, localPlayer)
   -- barely miss a prone zombie still work).
   local zones = expandWithNeighbours(squares)
 
-  -- u4: nearest-zombie fallback. Candidates are built from every zombie on the
-  -- clicked squares (plus neighbours) and the one closest to the click point
-  -- wins (<= 0.5 tiles, deterministic tie-break on the online id). The radius
-  -- is never widened. When the click point cannot be resolved, the center of
-  -- the square the player faces is used instead.
+  -- u7: the clicked square is the PRIMARY source (the original behavior): any
+  -- living zombie on squares[1] wins no matter where on its body the click
+  -- landed — a prone body is longer than the old 0.5 pick radius, so clicks on
+  -- its feet used to miss. pickNear survives only as a crowd/near-miss fallback
+  -- over the expanded zones (1.5 tiles); distance-first + id tie-break kept.
   local clickX, clickY = clickWorldPoint(squares[1] and squares[1]:getZ() or 0)
   if clickX == nil then clickX, clickY = facingSquareCenter(localPlayer) end
-  local zombieCandidates = {}
-  for _, sq in ipairs(zones) do
-    for _, z in ipairs(zombiesOnSquare(sq)) do
-      local zx, zy = z:getX(), z:getY()
-      if type(zx) == "number" and type(zy) == "number" then
-        local id = nil
-        if type(z.getOnlineID) == "function" then
-          local okId, onlineId = pcall(z.getOnlineID, z)
-          if okId then id = onlineId end
-        end
-        table.insert(zombieCandidates, { x = zx, y = zy, id = id, zombie = z })
+  local function candidateFor(z)
+    local zx, zy = z:getX(), z:getY()
+    if type(zx) ~= "number" or type(zy) ~= "number" then return nil end
+    local id = nil
+    if type(z.getOnlineID) == "function" then
+      local okId, onlineId = pcall(z.getOnlineID, z)
+      if okId then id = onlineId end
+    end
+    return { x = zx, y = zy, id = id, zombie = z }
+  end
+  local primary = {}
+  for _, z in ipairs(zombiesOnSquare(squares[1])) do
+    local c = candidateFor(z)
+    if c then table.insert(primary, c) end
+  end
+  local bestZombie = nil
+  if #primary > 0 then
+    -- Rank the clicked-square zombies by click distance (no radius gate).
+    if clickX ~= nil and clickY ~= nil then
+      local picked = ZLCompat.pickNear(primary, clickX, clickY, math.huge)
+      if picked then bestZombie = picked.zombie end
+    end
+    if bestZombie == nil then
+      -- No click point: deterministic lowest-online-id pick.
+      local bestId = math.huge
+      for _, c in ipairs(primary) do
+        local id = tonumber(c.id) or math.huge
+        if id < bestId then bestId, bestZombie = id, c.zombie end
       end
     end
   end
-  local bestZombie = nil
-  if clickX ~= nil and clickY ~= nil then
-    local picked = ZLCompat.pickNear(zombieCandidates, clickX, clickY, 0.5)
+  if bestZombie == nil and clickX ~= nil and clickY ~= nil then
+    local zombieCandidates = {}
+    for _, sq in ipairs(zones) do
+      for _, z in ipairs(zombiesOnSquare(sq)) do
+        local c = candidateFor(z)
+        if c then table.insert(zombieCandidates, c) end
+      end
+    end
+    local picked = ZLCompat.pickNear(zombieCandidates, clickX, clickY, 1.5)
     if picked then bestZombie = picked.zombie end
   end
 

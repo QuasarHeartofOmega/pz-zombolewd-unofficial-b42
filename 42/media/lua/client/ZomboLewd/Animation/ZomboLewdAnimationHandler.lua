@@ -106,6 +106,29 @@ function AnimationHandler.PlayVisual(actors, animationData)
     return true
 end
 
+-- u7: default actor spread along the facing (tiles). u3 snapped every actor to
+-- origin+offset with offset defaulting to {0,0}: two bodies at one point, the
+-- physics push-apart fought the realign every frame -> non-decaying jitter.
+local DEFAULT_SPREAD = 0.4
+
+-- Unit vector of an IsoDirections value. B42 exposes the enum constants; the
+-- (0,1) fallback keeps the spread deterministic if the enum is unavailable.
+local function facingUnit(dir)
+    local D = IsoDirections
+    if type(D) == "table" and dir ~= nil then
+        if dir == D.N then return 0, -1 end
+        if dir == D.S then return 0, 1 end
+        if dir == D.E then return 1, 0 end
+        if dir == D.W then return -1, 0 end
+        local d = math.sqrt(0.5)
+        if dir == D.NE then return d, -d end
+        if dir == D.NW then return -d, -d end
+        if dir == D.SE then return d, d end
+        if dir == D.SW then return -d, d end
+    end
+    return 0, 1
+end
+
 --------------------------------------------------------------------------------
 -- Play: orchestrates one scene across multiple actors.
 -- visualOther (optional): actors[2..] are remote players (they are rendered
@@ -177,8 +200,12 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
     -- Stable scene coordinates: use the tile centers instead of the live
     -- (moving/lerped) actor coordinates so the couple doesn't drift frame by frame.
     local originSquare = actors[1]:getSquare() or actors[1]:getCell()
-    --local originX, originY, originZ = originSquare:getX() + 0.5, originSquare:getY() + 0.5, originSquare:getZ()
-    local originX, originY, originZ = originSquare:getX(), originSquare:getY(), originSquare:getZ()
+    -- u7: tile CENTER, not the corner (A7 re-check). The symmetric spread keeps
+    -- the pair aligned under either origin, but a corner origin let the initial
+    -- snap place an actor up to sqrt(2)+0.2 tiles from its originalPos, past
+    -- MAX_RESTORE=1.0, so complete() silently skipped the position restore.
+    -- Center bounds the placement to sqrt(0.5)+0.2 < 1.0.
+    local originX, originY, originZ = originSquare:getX() + 0.5, originSquare:getY() + 0.5, originSquare:getZ()
     local originDir = actors[1]:getDir()
     local queuedActions = {}
 
@@ -204,8 +231,16 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
         else
             local assignedPos = assigned[actor] or AnimationHandler.FallbackPos(actor, animationData)
 
-            -- Per-anim fine tuning is optional; honored if present
-            local offset = assignedPos.offset or { x = 0, y = 0 }
+            -- Per-anim fine tuning is optional; honored if present.
+            -- u7: when the anim config sets no offset, spread the actors
+            -- symmetrically along the facing (partner in front of actor 1)
+            -- instead of collapsing them onto one point. Solo scenes get t=0.
+            local offset = assignedPos.offset
+            if offset == nil then
+                local fx, fy = facingUnit(originDir)
+                local t = (idx - (#actors + 1) / 2) * DEFAULT_SPREAD
+                offset = { x = fx * t, y = fy * t }
+            end
 
             -- Instantiate the timed action
             local action = ISAnimationAction:new()
@@ -331,8 +366,9 @@ local function realignActor(character, holdPos, facing)
     if holdPos then
         local cx, cy, cz = character:getX(), character:getY(), character:getZ()
         local dz = math.abs(holdPos.z - cz)
-        -- u3: tight deadzone during a scene; 0.35 let partners drift apart.
-        local mode = ZLCompat.realignMode(cx, cy, holdPos.x, holdPos.y, 0.05, 0.35)
+        -- u7: the u3 0.05 deadzone fought the physics push-apart every frame
+        -- (jitter). 0.2 ignores small pushes; the 0.35 snap threshold is kept.
+        local mode = ZLCompat.realignMode(cx, cy, holdPos.x, holdPos.y, 0.2, 0.35)
         if mode == "snap" then
             character:setX(holdPos.x)
             character:setY(holdPos.y)
@@ -525,9 +561,10 @@ function ISAnimationAction:start()
     self.action:setTime(self.maxTime)
     self:setActionAnim(self.animation)
     self:setOverrideHandModels(nil, nil)
-    -- u3: start barrier + collision suppression. The zombie bump used to be set
-    -- in Play() (instant) while the player started later via the queue -> lag.
-    -- Arm the partner bump in the SAME tick the player animation starts.
+    -- u3: start barrier. The zombie bump used to be set in Play() (instant)
+    -- while the player started later via the queue -> lag. Arm the partner bump
+    -- in the SAME tick the player animation starts. (The old "collision
+    -- suppression" claim here was false; u7 fixes jitter via spread+deadzone.)
     if not self.character:isZombie() then
         AnimationHandler.selfDisable(self.character, true)
         for _, other in ipairs(self.otherActions or {}) do

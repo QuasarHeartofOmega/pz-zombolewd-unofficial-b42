@@ -525,11 +525,43 @@ local function offerSexGate(ctx, def)
     return true
 end
 
+-- u7: Project A-Life may expose TalkIntents only after OnGameStart (mod load
+-- order). Retry on OnTick until registration lands, then remove the listener
+-- once; a tick budget keeps a missing A-Life from spinning forever.
+local talkIntentRetryQueued = false
+local talkIntentRetryTicks = 0
+local TALK_INTENT_RETRY_MAX_TICKS = 3000
+local function retryRegisterTalkIntent()
+    talkIntentRetryTicks = talkIntentRetryTicks + 1
+    if Compat.registerTalkIntent() then
+        Events.OnTick.Remove(retryRegisterTalkIntent)
+        talkIntentRetryQueued = false
+        DebugLog.log("[ZomboLewd] talk intent registered via deferred OnTick retry")
+    elseif talkIntentRetryTicks >= TALK_INTENT_RETRY_MAX_TICKS then
+        Events.OnTick.Remove(retryRegisterTalkIntent)
+        talkIntentRetryQueued = false
+        DebugLog.log("[ZomboLewd] talk intent retry gave up: ProjectALife.TalkIntents never appeared")
+    end
+end
+
 function Compat.registerTalkIntent()
     if not ACTIVE then return false end
     local root = _G.ProjectALife
     local intents = root and root.TalkIntents
-    if type(intents) ~= "table" or type(intents.addChoice) ~= "function" then return false end
+    local hasIntents = type(intents) == "table" and type(intents.addChoice) == "function"
+    local hook = root and root.TalkRowHook
+    local hasHook = type(hook) == "table" and type(hook.register) == "function"
+    if not hasIntents then
+        if not talkIntentRetryQueued then
+            talkIntentRetryQueued = true
+            talkIntentRetryTicks = 0
+            Events.OnTick.Add(retryRegisterTalkIntent)
+            DebugLog.log("[ZomboLewd] registerTalkIntent: Intents.addChoice missing, OnTick retry queued"
+                .. " (TalkRowHook=" .. tostring(hasHook) .. ")")
+        end
+        return false
+    end
+    DebugLog.log("[ZomboLewd] registerTalkIntent: Intents.addChoice=true TalkRowHook=" .. tostring(hasHook))
 
     local text = getText("ContextMenu_AskForSex")
     if type(text) ~= "string" or text == "" then text = "Ask for sex" end
@@ -540,9 +572,8 @@ function Compat.registerTalkIntent()
     -- faction pool, so a plain addChoice row disappears there. TalkRowHook is the
     -- official extension point that opens rows server-side and injects them into
     -- UI2 (and the classic menu when tasks are enabled).
-    local hook = root and root.TalkRowHook
     local hookRegistered = false
-    if type(hook) == "table" and type(hook.register) == "function" then
+    if hasHook then
         local ok, registered = pcall(hook.register, {
             id       = Compat.OFFER_SEX_ID,
             text     = text,
@@ -556,21 +587,21 @@ function Compat.registerTalkIntent()
         hookRegistered = ok and registered == true
     end
 
-    -- u4 (A-Life 1.5.6): Hook.register already inserted the intent with show=Hook.never.
-    -- Intents.addChoice REPLACES a same-id row (ALifeTalkIntents.lua:451), so a second
-    -- call with a live show() resurrects the row in the classic menu next to the hook
-    -- injection -> duplicate "Ask for sex". Plain intent only when the hook API is absent.
-    local ok = true
-    if not hookRegistered then
-        ok = pcall(intents.addChoice, {
-            id    = Compat.OFFER_SEX_ID,
-            text  = text,
-            words = "want to have sex",
-            topic = "Personal",
-            show  = showForOppositeSex,
-        })
-    end
+    -- u7: ALWAYS (re)add the intent with a live show predicate. addChoice
+    -- REPLACES a same-id row (dedup by id), so this resurrects the row the hook
+    -- inserted with show=Hook.never without duplicating it. The u4 guard that
+    -- skipped addChoice when hookRegistered left the row invisible everywhere
+    -- (its "duplicate row" premise was false).
+    local ok = pcall(intents.addChoice, {
+        id    = Compat.OFFER_SEX_ID,
+        text  = text,
+        words = "want to have sex",
+        topic = "Personal",
+        show  = showForOppositeSex,
+    })
     Compat.lastOfferHandler = offerSexHandler
+    DebugLog.log("[ZomboLewd] registerTalkIntent: hookRegistered=" .. tostring(hookRegistered)
+        .. " addChoiceOk=" .. tostring(ok))
     return ok or hookRegistered
 end
 
