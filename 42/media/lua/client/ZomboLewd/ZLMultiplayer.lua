@@ -226,9 +226,10 @@ function ZLMultiplayer._startPlayerScene(args)
     local isPartner   = args.p2Id and args.p2Id == localId
 
     if isRequester or isPartner then
+        -- u8 (problem 11): username can lag behind on join — resolve by onlineId too.
         local partner = isRequester
-            and ZLMultiplayer.findPlayerByUsername(args.p2Name)
-            or ZLMultiplayer.findPlayerByUsername(args.p1Name)
+            and (ZLMultiplayer.findPlayerByUsername(args.p2Name) or ZLMultiplayer.findPlayerByOnlineId(args.p2Id))
+            or (ZLMultiplayer.findPlayerByUsername(args.p1Name) or ZLMultiplayer.findPlayerByOnlineId(args.p1Id))
         if partner then
             pendingScene = nil
             ZLSexPlay.playWithRemote(me, partner, args.animationId)

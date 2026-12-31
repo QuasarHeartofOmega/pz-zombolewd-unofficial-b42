@@ -106,10 +106,10 @@ function AnimationHandler.PlayVisual(actors, animationData)
     return true
 end
 
--- u7: default actor spread along the facing (tiles). u3 snapped every actor to
--- origin+offset with offset defaulting to {0,0}: two bodies at one point, the
--- physics push-apart fought the realign every frame -> non-decaying jitter.
-local DEFAULT_SPREAD = 0.4
+-- u8: spread reverted to 0 (shared origin, as in original 4.0). The animation
+-- assets already encode the pair's relative pose; the u7 0.4-tile spread on
+-- top of it produced the "extreme offset" regression.
+local DEFAULT_SPREAD = 0
 
 -- Unit vector of an IsoDirections value. B42 exposes the enum constants; the
 -- (0,1) fallback keeps the spread deterministic if the enum is unavailable.
@@ -186,7 +186,10 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
         local a = actors[1]
         for i = 2, #actors do
             local b = actors[i]
-            local ok, why = ZLCompat.reach(a:getX(), a:getY(), a:getZ(), b:getX(), b:getY(), b:getZ())
+            -- u8: player-player scenes use the server AcceptSex radius
+            -- (COMMAND_REACH, Chebyshev<=3 on server); zombie scenes keep 1.5.
+            local maxDist = visualOther and ZLCompat.COMMAND_REACH or nil
+            local ok, why = ZLCompat.reach(a:getX(), a:getY(), a:getZ(), b:getX(), b:getY(), b:getZ(), maxDist)
             if not ok then
                 DebugLog.log("[ZomboLewd] scene refused, actor " .. i .. " out of reach: " .. tostring(why))
                 if HaloTextHelper and not a:isZombie() then
@@ -366,9 +369,9 @@ local function realignActor(character, holdPos, facing)
     if holdPos then
         local cx, cy, cz = character:getX(), character:getY(), character:getZ()
         local dz = math.abs(holdPos.z - cz)
-        -- u7: the u3 0.05 deadzone fought the physics push-apart every frame
-        -- (jitter). 0.2 ignores small pushes; the 0.35 snap threshold is kept.
-        local mode = ZLCompat.realignMode(cx, cy, holdPos.x, holdPos.y, 0.2, 0.35)
+        -- u8: deadzone back to 0.05 — the u7 0.2 zone ignored physics push-apart
+        -- and models never returned to pose; the 0.35 snap threshold is kept.
+        local mode = ZLCompat.realignMode(cx, cy, holdPos.x, holdPos.y, 0.05, 0.35)
         if mode == "snap" then
             character:setX(holdPos.x)
             character:setY(holdPos.y)

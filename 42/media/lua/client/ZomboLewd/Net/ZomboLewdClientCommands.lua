@@ -25,6 +25,26 @@ ClientCommands.Release = function(args)
 	end
 end
 
+--- u8 (problem 10): зеркала серверного раздевания/одевания цели. На клиенте
+-- UndressZombie guarded isClient() — меняется только визуал, не инвентарь.
+ClientCommands.UndressTarget = function(args)
+	if not (args and args.id) then return end
+	local z = ZombieHandler.FindByOnlineId(args.id)
+	if z then
+		local okC, CH = pcall(require, "ZomboLewd/ZomboLewdClothHandler")
+		if okC and CH then CH.UndressZombie(z, args.option or 3) end
+	end
+end
+
+ClientCommands.DressTarget = function(args)
+	if not (args and args.id) then return end
+	local z = ZombieHandler.FindByOnlineId(args.id)
+	if z then
+		local okC, CH = pcall(require, "ZomboLewd/ZomboLewdClothHandler")
+		if okC and CH then CH.DressUpZombie(z) end
+	end
+end
+
 ClientCommands.SceneStart = function(args)
 	ZLMultiplayer.onSceneStart(args)
 end

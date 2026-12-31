@@ -136,7 +136,7 @@ function ZLSexPlay.hasRope(player)
     return false
 end
 
---- u7 (problem 9): ModOption «Требовать верёвку для E-сцены» (default OFF).
+--- u7 (problem 9), u8: ModOption «Требовать верёвку для E-сцены» (default ON).
 -- True when the option is on, the scene would newly TIE the target (it is not
 -- subdued yet) and the player carries no rope. In the shipped original an E
 -- scene ties the target through runZombieScene -> Subdue without ever spending
@@ -146,12 +146,55 @@ end
 -- The rope is required, NOT consumed: the tie stores one rope on the target
 -- (_ensureRope) and the «Развязать» row hands exactly that one back.
 function ZLSexPlay.sceneRopeMissing(player, zombie)
-    if not getOptionValue("box_RequireRopeForScene", false) then return false end
+    if not getOptionValue("box_RequireRopeForScene", true) then return false end
     if player == nil or zombie == nil then return false end
     if zombie:getVariableBoolean("isSubdued") then return false end
     local md = type(zombie.getModData) == "function" and zombie:getModData() or nil
     if type(md) == "table" and md.isSubdued == true then return false end
     return not ZLSexPlay.hasRope(player)
+end
+
+--- u8 (problem 7): гейт принудительной сцены с A-Life НПС. Враждебный shell
+-- refuses outright; первое связывание живого shell требует верёвку в инвентаре.
+function ZLSexPlay.forcedSceneAllowed(player, zombie)
+    if player == nil or zombie == nil then return false end
+    local Compat = _G.ZomboLewdProjectAlife
+    local isShell = Compat and type(Compat.isShell) == "function" and Compat.isShell(zombie)
+    if isShell and not ZombieHandler.IsTied(zombie) then
+        local stance = Compat.stanceOf and Compat.stanceOf(zombie) or nil
+        if stance == "hostile" then
+            player:Say(getText("IGUI_Phrase_npc_careful_sex")); return false
+        end
+        if not ZLSexPlay.hasRope(player) then
+            if HaloTextHelper then HaloTextHelper.addBadText(player, getText("IGUI_Phrase_need_rope")) end
+            return false
+        end
+    end
+    return true
+end
+
+--- u8 (problem 6): живая сцена стартует только когда цель лежит и не встаёт —
+-- иначе getup-состояние перезатирает bump и анимации на зомби нет.
+local pendingDown = {}
+local function whenTargetDown(player, zombie, fn)
+    if pendingDown[player] then return end
+    pendingDown[player] = true
+    local tries = 0
+    local function step()
+        Events.OnTick.Remove(step)
+        tries = tries + 1
+        if player:isDead() or zombie:isDead() or tries > 60 then
+            pendingDown[player] = nil; return
+        end
+        local gettingUp = type(zombie.isGettingUp) == "function" and zombie:isGettingUp()
+        if zombie:isProne() and not gettingUp then
+            pendingDown[player] = nil; fn(); return
+        end
+        pcall(zombie.setAlwaysKnockedDown, zombie, true)
+        pcall(zombie.setKnockedDown, zombie, true)
+        Events.OnTick.Add(step)
+    end
+    Events.OnTick.Add(step)
 end
 
 --- Consume one rope from the player and bind the zombie (shared by the
@@ -353,7 +396,13 @@ local function runZombieScene(player, targetZombie, selectedAnimation, necro, re
         local md = type(zomb.getModData) == "function" and zomb:getModData() or nil
         if type(md) == "table"
                 and (md.ProjectALifeOwned == true or type(md.ProjectALifeUID) == "string") then
-            ClothHandler.DressUpZombie(zomb)
+            -- u8 (problem 10): MP — одевание авторитетно на сервере, иначе
+            -- серверное зеркало возвращает одежду через ~0.5с.
+            if isClient() then
+                sendClientCommand(getPlayer(), ZomboLewdConfig.CommandName, "DressTarget", { id = zomb:getOnlineID() })
+            else
+                ClothHandler.DressUpZombie(zomb)
+            end
             ZombieHandler.UpdateSubdued(zomb)
         end
         -- гасим зеркалирование сцены на сервере/у остальных клиентов
@@ -398,14 +447,24 @@ local function runZombieScene(player, targetZombie, selectedAnimation, necro, re
                         -- necrophilia and the body stayed fully dressed. Necro
                         -- scenes honor it now; appearanceSnap re-applies the
                         -- clothing visuals when the scene ends.
-                        ClothHandler.UndressZombie(targetZombie, zOpt)
+                        if isClient() then
+                            sendClientCommand(getPlayer(), ZomboLewdConfig.CommandName, "UndressTarget",
+                                { id = targetZombie:getOnlineID(), option = zOpt })
+                        else
+                            ClothHandler.UndressZombie(targetZombie, zOpt)
+                        end
                     else
                         -- ForceSubdue undresses only on the FIRST subdue; after we re-dress
                         -- the NPC at the end of a scene it would stay clothed next time.
                         local zmd = type(targetZombie.getModData) == "function" and targetZombie:getModData() or nil
                         if type(zmd) == "table"
                                 and (zmd.ProjectALifeOwned == true or type(zmd.ProjectALifeUID) == "string") then
-                            ClothHandler.UndressZombie(targetZombie, zOpt)
+                            if isClient() then
+                                sendClientCommand(getPlayer(), ZomboLewdConfig.CommandName, "UndressTarget",
+                                    { id = targetZombie:getOnlineID(), option = zOpt })
+                            else
+                                ClothHandler.UndressZombie(targetZombie, zOpt)
+                            end
                         end
                     end
                 end
@@ -490,6 +549,7 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro, consensual)
         return false
     end
     if ZLSexPlay.isBusy(player) then return false end
+    if not necro and not ZLSexPlay.forcedSceneAllowed(player, zombie) then return false end
 
     -- A dead body (IsoDeadBody) cannot drive an animation itself: reanimate it
     -- temporarily and put it back as a corpse when the scene ends.
@@ -512,9 +572,23 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro, consensual)
         if type(ZombieHandler.CaptureAppearance) == "function" then
             appearanceSnap = ZombieHandler.CaptureAppearance(zombie)
         end
+        local srcBody = zombie
         local okR, reanimated = pcall(zombie.reanimate, zombie)
         if not okR or not reanimated then return false end
         zombie = reanimated
+        -- u8 (problem 5): reanimate() создаёт новый инвентарь — переносим лут
+        -- исходного трупа, иначе тело пустое. Оба аксессора guarded: если их
+        -- нет, перенос молча пропускается (best-effort, см. Known limitations).
+        local srcInv = (type(srcBody.getInventory) == "function" and srcBody:getInventory())
+            or (type(srcBody.getContainer) == "function" and srcBody:getContainer()) or nil
+        local dstInv = zombie:getInventory()
+        if srcInv and dstInv and type(srcInv.getItems) == "function" then
+            local items = srcInv:getItems()
+            for i = items:size() - 1, 0, -1 do
+                local it = items:get(i)
+                if it then srcInv:Remove(it); dstInv:AddItem(it) end
+            end
+        end
         reanimatedCorpse = true
         -- A freshly reanimated corpse starts as an on-floor "reanimated player"
         -- zombie; that state takes priority over the bump animation and calls
@@ -587,7 +661,13 @@ function ZLSexPlay.playWithZombie(player, zombie, positions, necro, consensual)
     local randomIndex       = ZombRand(1, #availableAnimations + 1)
     local selectedAnimation = availableAnimations[randomIndex]
     if not selectedAnimation then return false end
-    return runZombieScene(player, targetZombie, selectedAnimation, necro, reanimatedCorpse, consensual, appearanceSnap)
+    if necro then
+        return runZombieScene(player, targetZombie, selectedAnimation, necro, reanimatedCorpse, consensual, appearanceSnap)
+    end
+    whenTargetDown(player, targetZombie, function()
+        runZombieScene(player, targetZombie, selectedAnimation, false, false, consensual, nil)
+    end)
+    return true
 end
 
 --- u4: custom-animation zombie scene (merged from ZLRapeZombie). Same lifecycle
@@ -612,9 +692,13 @@ function ZLSexPlay.playCustomWithZombie(player, zombie, animId)
     local alifeCorpse = Compat ~= nil and type(Compat.isCorpse) == "function" and Compat.isCorpse(zombie)
     if targetDead or alifeCorpse then return false end
     if ZLSexPlay.isBusy(player) then return false end
+    if not ZLSexPlay.forcedSceneAllowed(player, zombie) then return false end
     local selectedAnimation = resolveCustomAnimation(animId)
     if selectedAnimation == nil then return false end
-    return runZombieScene(player, zombie, selectedAnimation, false, false)
+    whenTargetDown(player, zombie, function()
+        runZombieScene(player, zombie, selectedAnimation, false, false)
+    end)
+    return true
 end
 
 --- Start a mutual player-player scene on THIS client.

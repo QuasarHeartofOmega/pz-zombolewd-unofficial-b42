@@ -23,13 +23,10 @@ local function ZomboLewdModOptions()
 	ZomboLewdConfig.comboBox:addItem(getText("IGUI_ZUndress_opt1"),false)
 	ZomboLewdConfig.comboBox:addItem(getText("IGUI_ZUndress_opt2"),false)
 	ZomboLewdConfig.comboBox:addItem(getText("IGUI_ZUndress_opt3"),true)
-    -- u7 (problem 9, design option, DEFAULT OFF): the original lets the quick "E"
-    -- scene tie a living NPC for free (the rope is only spent by "Subdue - Target").
-    -- Not a regression, so the shipped behaviour stays untouched unless the player
-    -- opts in. When on, an E scene that would newly tie the target requires a rope
-    -- in the inventory (required, not consumed — the tie stores one on the target
-    -- and "Untie" hands that one back).
-    ZomboLewdConfig.checkBox = options:addTickBox("box_RequireRopeForScene", getText("IGUI_RequireRopeForScene"), false, getText("IGUI_RequireRopeForScene_TT"))
+    -- u7 (problem 9), u8 (problem 7, DEFAULT ON): an E scene that would newly tie
+    -- a living target requires a rope in the inventory (required, not consumed —
+    -- the tie stores one on the target and "Untie" hands that one back).
+    ZomboLewdConfig.checkBox = options:addTickBox("box_RequireRopeForScene", getText("IGUI_RequireRopeForScene"), true, getText("IGUI_RequireRopeForScene_TT"))
     ZomboLewdConfig.checkBox = options:addTickBox("box_SCureZ", getText("IGUI_SCure_Zombification"), true, getText("IGUI_SCure_Zombification_TT"))
     ZomboLewdConfig.checkBox = options:addTickBox("box_SFitness", getText("IGUI_Sex_fitness"), true, getText("IGUI_Sex_fitness_TT"))
 	options:addTitle("IGUI_Zl_Stats_Part")

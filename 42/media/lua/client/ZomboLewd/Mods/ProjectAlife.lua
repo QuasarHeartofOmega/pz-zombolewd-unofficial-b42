@@ -131,6 +131,32 @@ function Compat.isShell(zombie)
     return md.ProjectALifeOwned == true or type(md.ProjectALifeUID) == "string"
 end
 
+--- u8 (problem 7): stance живого shell через публичный API A-Life.
+-- Аксессор реестра сверен по docs/audit_alife_u4.md §1: ActorRegistry.read(uid).
+-- Записи реестра серверные: на MP-клиенте read может вернуть nil — тогда
+-- stanceOf=nil и гейт принуждения деградирует до проверки верёвки.
+function Compat.stanceOf(shell)
+    local root = _G.ProjectALife
+    if type(root) ~= "table" or shell == nil then return nil end
+    local ok, md = pcall(shell.getModData, shell)
+    if not ok or type(md) ~= "table" or md.ProjectALifeUID == nil then return nil end
+    local talk = root.Talk
+    if type(talk) ~= "table" or type(talk.stance) ~= "function" then return nil end
+    local record = nil
+    local reg = root.ActorRegistry or root.Registry
+    if type(reg) == "table" then
+        local getter = reg.read or reg.get or reg.byUid or reg.recordOf
+        if type(getter) == "function" then
+            local okR, r = pcall(getter, md.ProjectALifeUID)
+            if okR then record = r end
+        end
+    end
+    if record == nil then return nil end
+    local okS, s = pcall(talk.stance, record, getPlayer())
+    if okS then return s end
+    return nil
+end
+
 local function alifeAnimations()
     local root = _G.ProjectALife
     if type(root) ~= "table" then return nil end
@@ -416,10 +442,14 @@ if ACTIVE then Events.OnTick.Add(onTick) end
 -- Talk.choose accepts the id (it validates against TalkIntents.choices).
 Compat.OFFER_SEX_ID = "ZLW_OFFER_SEX"
 
---- Only offer the "ask for sex" line to living NPCs (any gender).
+--- u8 (problem 8): строка видна только живым NPC и НЕ для M/M пары.
 local function showForOppositeSex(view)
     local shell = type(view) == "table" and view.shell or nil
-    if shell ~= nil and Compat.isCorpse(shell) then return false end
+    if shell == nil or Compat.isCorpse(shell) then return false end
+    local player = view.player
+    if player and type(player.isFemale) == "function" and type(shell.isFemale) == "function" then
+        if not player:isFemale() and not shell:isFemale() then return false end
+    end
     return true
 end
 
@@ -591,7 +621,90 @@ function Compat.registerTalkIntent()
     return ok or hookRegistered
 end
 
+--------------------------------------------------------------------------------
+-- u8 (problem 9): captive-диалог — отдельное дерево A-Life (ALifeCaptiveTalk
+-- регистрирует строки через TalkRowHook с captive=true). Добавляем свою строку
+-- через тот же публичный API: для СВЯЗАННОГО пленника, принадлежащего игроку.
+--------------------------------------------------------------------------------
+Compat.CAP_OFFER_SEX_ID = "ZLW_CAP_OFFER_SEX"
+
+local function captiveOfferGate(ctx)
+    if type(ctx) ~= "table" or ctx.player == nil or ctx.shell == nil then return false, "none" end
+    if Compat.isCorpse(ctx.shell) then return false, "dead" end
+    local player = ctx.player
+    if type(player.isFemale) == "function" and type(ctx.shell.isFemale) == "function" then
+        if not player:isFemale() and not ctx.shell:isFemale() then return false, "same_sex" end
+    end
+    local root = _G.ProjectALife
+    local C = root and root.Captives
+    if type(C) ~= "table" or type(C.enabled) ~= "function" or not C.enabled() then return false, "off" end
+    if type(C.entryOf) ~= "function" or type(C.ownedBy) ~= "function" then return false, "noapi" end
+    local cap = C.entryOf(ctx.record)
+    if cap == nil then return false, "not_captive" end
+    if not C.ownedBy(cap, player) then return false, "not_mine" end
+    local T = root.CaptiveTied
+    local tied = type(T) == "table" and type(T.has) == "function" and T.has(ctx.shell) == true
+    if not tied then return false, "not_tied" end
+    return true
+end
+
+local function captiveOfferHandler(def, record, shell, player)
+    if shell == nil or player == nil then return nil end
+    if Compat.isCorpse(shell) then return nil end
+    local line = getText("IGUI_Phrase_npc_accept_sex")
+    if type(line) ~= "string" or line == "" then line = "Alright." end
+    if type(Compat.startLocalScene) == "function" then
+        pcall(Compat.startLocalScene, player, shell, true)
+    end
+    return line, "answered"
+end
+
+local captiveRetryQueued = false
+local captiveRetryTicks = 0
+local function retryRegisterCaptiveOffer()
+    captiveRetryTicks = captiveRetryTicks + 1
+    if Compat.registerCaptiveOffer() then
+        Events.OnTick.Remove(retryRegisterCaptiveOffer)
+        captiveRetryQueued = false
+    elseif captiveRetryTicks >= TALK_INTENT_RETRY_MAX_TICKS then
+        Events.OnTick.Remove(retryRegisterCaptiveOffer)
+        captiveRetryQueued = false
+        DebugLog.log("[ZomboLewd] captive offer retry gave up: ProjectALife.TalkRowHook never appeared")
+    end
+end
+
+function Compat.registerCaptiveOffer()
+    if not ACTIVE then return false end
+    local root = _G.ProjectALife
+    local hook = root and root.TalkRowHook
+    if type(hook) ~= "table" or type(hook.register) ~= "function" then
+        if not captiveRetryQueued then
+            captiveRetryQueued = true
+            captiveRetryTicks = 0
+            Events.OnTick.Add(retryRegisterCaptiveOffer)
+        end
+        return false
+    end
+    local text = getText("ContextMenu_AskForSex")
+    if type(text) ~= "string" or text == "" then text = "Ask for sex" end
+    local impact = getText("IGUI_Phrase_npc_accept_sex")
+    if type(impact) ~= "string" or impact == "" then impact = "Accepts" end
+    local ok, registered = pcall(hook.register, {
+        id       = Compat.CAP_OFFER_SEX_ID,
+        text     = text,
+        impact   = impact,
+        tab      = "Personal",
+        priority = 45,
+        captive  = true,
+        gate     = captiveOfferGate,
+        handler  = captiveOfferHandler,
+    })
+    return ok and registered == true
+end
+
 Compat.installFenceHooks()
 Compat.registerTalkIntent()
+Compat.registerCaptiveOffer()
 Events.OnGameStart.Add(Compat.installFenceHooks)
 Events.OnGameStart.Add(Compat.registerTalkIntent)
+Events.OnGameStart.Add(Compat.registerCaptiveOffer)

@@ -133,8 +133,16 @@ end
 -- Одежда у живого зомби рисуется из itemVisuals (isUsingWornItems()==false),
 -- поэтому храним не wornItems, а список ItemVisual: тип + визуальные поля.
 -- Формат записи: type;clothingItemName;textureChoice;baseTexture;hue;r,g,b;decal
+-- B42: IsoDeadBody имеет ТОЛЬКО getItemVisuals(ItemVisuals) (void, 1 арг);
+-- безаргументный вызов падает. 1-арг перегрузка есть и у IsoZombie, read-only.
+local function _readItemVisuals(character)
+    local ivs = ItemVisuals:new()
+    character:getItemVisuals(ivs)
+    return ivs
+end
+
 local function _serializeClothes(character)
-    local ivs = character:getItemVisuals()
+    local ivs = _readItemVisuals(character)
     local records, types = {}, {}
     if ivs then
         for i = 0, ivs:size() - 1 do
@@ -205,15 +213,18 @@ local function _restoreClothes(character, snap)
         end
     end
 
-    -- восстановить wornItems по визуалам (нужно для трупа и повторного сохранения)
-    local worn = character:getWornItems()
-    if worn then worn:setFromItemVisuals(ivs) end
+    -- восстановить wornItems по визуалам: переодеваем существующие предметы,
+    -- без setFromItemVisuals (он пересоздаёт предметы → дубли/«already has id»).
+    local okC, CH = pcall(require, "ZomboLewd/ZomboLewdClothHandler")
+    if okC and CH and CH.SyncWornFromVisuals then
+        CH.SyncWornFromVisuals(character, ivs)
+    end
     return true
 end
 
 -- Содержимое инвентаря — по полным типам предметов (условие/моддат не храним).
 local function _serializeInventory(zombie)
-    local inv = zombie:getInventory()
+    local inv = type(zombie.getInventory) == "function" and zombie:getInventory() or nil
     if not inv then return "" end
     local items = inv:getItems()
     local list = {}
@@ -406,11 +417,10 @@ function ZombieHandler.TakeRopeFrom(zombie, player)
     if rope == nil then return nil end
     local target = type(player.getInventory) == "function" and player:getInventory() or nil
     if target == nil then return nil end
-    if not inv:Remove(rope) then return nil end
-    if not target:AddItem(rope) then
-        -- цель не получила предмет обратно — пусть лучше останется у цели,
-        -- чем пропадёт (дюпа нет: предмет изъят, а не создан)
-        inv:AddItem(rope)
+    inv:Remove(rope)                      -- B42: void, результат НЕ проверяем
+    local added = target:AddItem(rope)    -- B42: InventoryItem или nil
+    if added == nil then
+        inv:AddItem(rope)                 -- лучше вернуть цели, чем потерять
         return nil
     end
     return rope

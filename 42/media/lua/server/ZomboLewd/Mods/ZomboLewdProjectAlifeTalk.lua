@@ -89,6 +89,11 @@ local function offerSexGate(ctx, def)
         local okS, stance = pcall(talk.stance, ctx.record, ctx.player)
         if okS and stance == "hostile" then return false, "stance" end
     end
+    -- u8 (problem 8): строка скрыта для M/M (зеркало клиентского show-предиката).
+    local player, shell = ctx.player, ctx.shell
+    if type(player.isFemale) == "function" and type(shell.isFemale) == "function" then
+        if not player:isFemale() and not shell:isFemale() then return false, "same_sex" end
+    end
     return true
 end
 
@@ -97,14 +102,16 @@ local function legacyOfferSexHandler(record, shell, player, context, now, text, 
     return offerSexHandler(nil, record, shell, player)
 end
 
+--- u8 (problem 12): returns true once the row is registered (hook or intent);
+-- false while A-Life Talk is not ready yet, so the caller can retry on tick.
 local function register()
-    if type(getActivatedMods) ~= "function" then return end
-    if not getActivatedMods():contains("ProjectALifeNPCs") then return end
+    if type(getActivatedMods) ~= "function" then return false end
+    if not getActivatedMods():contains("ProjectALifeNPCs") then return false end
 
     local root = ProjectALife
-    if type(root) ~= "table" then return end
+    if type(root) ~= "table" then return false end
     local Talk = root.Talk
-    if type(Talk) ~= "table" or type(Talk.choiceHandlers) ~= "table" then return end
+    if type(Talk) ~= "table" or type(Talk.choiceHandlers) ~= "table" then return false end
 
     local text = getText("ContextMenu_AskForSex")
     if type(text) ~= "string" or text == "" then text = "Ask for sex" end
@@ -134,16 +141,24 @@ local function register()
         end
     end
 
+    local intentsAdded = false
     local intents = root.TalkIntents
     if not hookRegistered and type(intents) == "table" and type(intents.addChoice) == "function" then
-        pcall(intents.addChoice, {
+        local okAdd = pcall(intents.addChoice, {
             id    = OFFER_SEX_ID,
             text  = text,
             words = "want to have sex",
             topic = "Personal",
         })
         Talk.choiceHandlers[OFFER_SEX_ID] = legacyOfferSexHandler
+        intentsAdded = okAdd == true
     end
+    return hookRegistered or intentsAdded
 end
 
-Events.OnGameStart.Add(register)
+-- u8 (problem 12): A-Life Talk may not be ready on OnGameStart (mod load order).
+-- Retry on tick until registration lands; without this the row was lost forever.
+local function tryRegister()
+    if register() then Events.OnTick.Remove(tryRegister) end
+end
+Events.OnGameStart.Add(function() Events.OnTick.Add(tryRegister) end)

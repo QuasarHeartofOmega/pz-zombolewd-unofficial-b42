@@ -49,6 +49,28 @@ ServerCommands.Release = function(player, args)
 	end
 end
 
+--- u8 (problem 10): раздевание/одевание цели авторитетно на сервере. Клиентский
+-- прямой вызов затирался серверным зеркалом (~0.5с) — одежда «возвращалась».
+ServerCommands.UndressTarget = function(player, args)
+	if not (args and args.id) then return end
+	local zombie = ZombieHandler.FindByOnlineId(args.id)
+	if zombie == nil or zombie:isDead() then return end
+	if not ZLCore.inReach(player, zombie) then return end
+	local okC, CH = pcall(require, "ZomboLewd/ZomboLewdClothHandler")
+	if okC and CH then CH.UndressZombie(zombie, args.option or 3) end
+	sendServerCommand(ZomboLewdConfig.CommandName, "UndressTarget", { id = args.id, option = args.option or 3 })
+end
+
+ServerCommands.DressTarget = function(player, args)
+	if not (args and args.id) then return end
+	local zombie = ZombieHandler.FindByOnlineId(args.id)
+	if zombie == nil then return end
+	if not ZLCore.inReach(player, zombie) then return end
+	local okC, CH = pcall(require, "ZomboLewd/ZomboLewdClothHandler")
+	if okC and CH then CH.DressUpZombie(zombie) end
+	sendServerCommand(ZomboLewdConfig.CommandName, "DressTarget", { id = args.id })
+end
+
 --- Клиент после анимации просит сервер обновить метку связанного зомби
 -- (сохранённый квадрат/внешность). Позицию берём серверную — она авторитетна.
 -- SP-эквивалент тот же самый хелпер (ZombieHandler.UpdateSubdued вызывается

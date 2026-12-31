@@ -52,6 +52,9 @@ local function onAskForSex(worldObjects, contextMenu, position, requester, targe
   local randomIndex         = ZombRand(1, #availableAnimations + 1)
   local selectedAnimation   = availableAnimations[randomIndex]
   if not selectedAnimation then return end
+  -- u8 (problem 7): гейт принуждения — враждебный shell отказывает, первое
+  -- связывание живого shell требует верёвку.
+  if not ZLSexPlay.forcedSceneAllowed(requester, target) then return end
   local WornedItems = {}
   local dressed = false
   local function dressOnce()

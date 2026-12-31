@@ -26,8 +26,9 @@ local function _split(str, sep)
     return out
 end
 
+-- B42: read-only снимок визуалов (1-арг перегрузка есть и у IsoDeadBody).
 local function _serializeVisuals(character)
-    local ivs = character:getItemVisuals()
+    local ivs = ItemVisuals:new(); character:getItemVisuals(ivs)
     local records = {}
     if ivs then
         for i = 0, ivs:size() - 1 do
@@ -60,6 +61,32 @@ local function _serializeVisuals(character)
     return table.concat(records, "|")
 end
 
+-- Общий хелпер: переодевает СУЩЕСТВУЮЩИЕ предметы инвентаря в пустые слоты
+-- по визуалам. Никаких setFromItemVisuals — предметы не создаются, дублей
+-- («container already has id») нет, лут не теряется.
+function ClothHandler.SyncWornFromVisuals(character, ivs)
+    local worn = character:getWornItems()
+    if not worn then return end
+    local inv = type(character.getInventory) == "function" and character:getInventory() or nil
+    for i = 0, ivs:size() - 1 do
+        local iv = ivs:get(i)
+        local t = iv and iv:getItemType()
+        local si = iv and iv:getScriptItem()
+        local loc = si and si:getBodyLocation()
+        if t and loc and worn:getItem(loc) == nil then
+            local found = nil
+            if inv then
+                local items = inv:getItems()
+                for j = 0, items:size() - 1 do
+                    local it = items:get(j)
+                    if it and it:getFullType() == t then found = it; break end
+                end
+            end
+            if found then worn:setItem(loc, found) end
+        end
+    end
+end
+
 local function _restoreVisuals(character, data)
     if not data or data == "" or not ItemVisual then return false end
     local ivs = character:getItemVisuals()
@@ -86,8 +113,7 @@ local function _restoreVisuals(character, data)
             end
         end
     end
-    local worn = character:getWornItems()
-    if worn and type(worn.setFromItemVisuals) == "function" then worn:setFromItemVisuals(ivs) end
+    ClothHandler.SyncWornFromVisuals(character, ivs)
     return true
 end
 
@@ -149,9 +175,20 @@ function ClothHandler.UndressZombie(Zombie,ZUndress_option)
     --Вариант 3 - раздевать полностью, вариант 2 - частично
     if ZUndress_option == 3 then
         DebugLog.log("Undressing full...")
-        local itemVisuals = Zombie:getItemVisuals()
-        itemVisuals:clear()
-        Zombie:getWornItems():clear()
+        -- B42: одежда зомби — реальные предметы; чистим только слоты и визуал,
+        -- инвентарь (лут) НЕ трогаем.
+        if not isClient() then
+            local worn = Zombie:getWornItems()
+            if worn then
+                for i = worn:size() - 1, 0, -1 do
+                    local wi = worn:get(i)
+                    local item = wi and wi:getItem()
+                    if item then worn:remove(item) end
+                end
+            end
+        end
+        local ivs = Zombie:getItemVisuals()
+        if ivs then ivs:clear() end
     elseif ZUndress_option == 2 then
         DebugLog.log("Undressing partially...")
         --Одежда живого зомби рисуется из itemVisuals (isUsingWornItems()==false),
@@ -175,14 +212,17 @@ function ClothHandler.UndressZombie(Zombie,ZUndress_option)
             end
         end
         --Синхронизируем wornItems (нужно для трупа и сохранения).
-        local ZombieClothes = Zombie:getWornItems()
-        if ZombieClothes then
-            for i = ZombieClothes:size() - 1, 0, -1 do
-                local wornItem = ZombieClothes:get(i)
-                local location = wornItem and wornItem:getLocation()
-                if location and _isPantsLocation(location:toString()) then
-                    local item = wornItem:getItem()
-                    if item then Zombie:removeWornItem(item) end
+        --MP: инвентарь/wornItems авторитетны на сервере — клиент меняет только визуал.
+        if not isClient() then
+            local ZombieClothes = Zombie:getWornItems()
+            if ZombieClothes then
+                for i = ZombieClothes:size() - 1, 0, -1 do
+                    local wornItem = ZombieClothes:get(i)
+                    local location = wornItem and wornItem:getLocation()
+                    if location and _isPantsLocation(location:toString()) then
+                        local item = wornItem:getItem()
+                        if item then Zombie:removeWornItem(item) end
+                    end
                 end
             end
         end

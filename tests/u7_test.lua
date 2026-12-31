@@ -25,15 +25,15 @@ H.check(pa:find("show  = showForOppositeSex", 1, true) ~= nil, "1: addChoice kee
 H.check(pa:find("Events.OnTick.Add(retryRegisterTalkIntent)", 1, true) ~= nil, "1: missing API queues OnTick retry")
 H.check(pa:find("Events.OnTick.Remove(retryRegisterTalkIntent)", 1, true) ~= nil, "1: retry removed after success")
 
--- Problem 2a: default offset spreads actors along the facing (0.4 tiles),
--- symmetric around the origin; the collapsing {0,0} default is gone.
+-- Problem 2a (u8): spread reverted to 0 — the anim assets already encode the
+-- pair's relative pose; the symmetric formula stays (config offsets honored).
 local ah = readAll("42/media/lua/client/ZomboLewd/Animation/ZomboLewdAnimationHandler.lua")
-H.check(ah:find("local DEFAULT_SPREAD = 0.4", 1, true) ~= nil, "2a: default spread 0.4 tiles")
+H.check(ah:find("local DEFAULT_SPREAD = 0", 1, true) ~= nil, "2a: default spread 0 tiles (u8)")
 H.check(ah:find("(idx - (#actors + 1) / 2) * DEFAULT_SPREAD", 1, true) ~= nil, "2a: symmetric per-actor spread")
 H.check(ah:find("local offset = assignedPos.offset", 1, true) ~= nil, "2a: config offset honored")
 H.check(ah:find("assignedPos.offset or { x = 0, y = 0 }", 1, true) == nil, "2a: collapsing default removed")
--- Problem 2b/2d: scene deadzone widened to 0.2; origin is the tile center.
-H.check(ah:find("holdPos.x, holdPos.y, 0.2, 0.35", 1, true) ~= nil, "2b: scene deadzone 0.2")
+-- Problem 2b/2d (u8): deadzone back to 0.05; origin is the tile center.
+H.check(ah:find("holdPos.x, holdPos.y, 0.05, 0.35", 1, true) ~= nil, "2b: scene deadzone 0.05 (u8)")
 H.check(ah:find("originSquare:getX() + 0.5, originSquare:getY() + 0.5", 1, true) ~= nil, "2d: origin at tile center")
 
 -- Problem 3: the clicked square is the primary target source; pickNear is
@@ -193,10 +193,10 @@ H.check(sc:find("ZombieHandler.TakeRopeFrom(zombie, player)", 1, true) ~= nil,
 H.check(sc:find("ZLCore.release(player, zombie)", 1, true) ~= nil,
     "8: server release still runs the shared core")
 
--- 9: the rope ModOption is registered default-off and gates only a NEW tie.
+-- 9 (u8): the rope ModOption is registered default-ON and gates only a NEW tie.
 local mo = readAll("42/media/lua/client/ModOptionsZomboLewd.lua")
-H.check(mo:find('addTickBox("box_RequireRopeForScene", getText("IGUI_RequireRopeForScene"), false',
-    1, true) ~= nil, "9: option registered with default off")
+H.check(mo:find('addTickBox("box_RequireRopeForScene", getText("IGUI_RequireRopeForScene"), true',
+    1, true) ~= nil, "9: option registered with default on (u8)")
 H.check(sp:find("function ZLSexPlay.sceneRopeMissing(player, zombie)", 1, true) ~= nil,
     "9: rope requirement read through the single nil-safe option reader")
 H.check(sp:find('if zombie:getVariableBoolean("isSubdued") then return false end', 1, true) ~= nil,
