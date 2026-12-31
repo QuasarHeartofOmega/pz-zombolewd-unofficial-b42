@@ -231,12 +231,41 @@ end
 
 ServerCommands.SceneEnd = function(player, args)
 	if (args and args.kind or "") == "player" then
-		-- чтобы зрители сбросили зеркальное зеркало участников
-		if not Scene.isParticipant(player, args) then return end
-		Scene.endPlayers(args)
+		local sc = args and args.key and Scene.get(args.key)
+		if not sc then return end                      -- уже закрыта → повтор игнорируется
+		local id = player:getOnlineID()
+		if id ~= sc.p1 and id ~= sc.p2 then return end -- только участник, строго по id
+		if args.aborted then
+			Scene.abort(args.key, "aborted")           -- отмена гасит обоих сразу
+		else
+			sc.finished[id] = true
+			if sc.finished[sc.p1] and sc.finished[sc.p2] then
+				Scene.finish(args.key)                 -- естественный конец — после ОБЕИХ половин
+			end
+		end
 		return
 	end
 	Scene.stopZombie(args)
+end
+
+-- u10: барьер старта. Оба готовы + финальная проверка дистанции → SceneGo.
+ServerCommands.SceneReady = function(player, args)
+	if not player or player:isDead() then return end
+	local sc = args and args.key and Scene.get(args.key)
+	if not sc then return end
+	local id = player:getOnlineID()
+	if id ~= sc.p1 and id ~= sc.p2 then return end
+	local a = Scene.findPlayerByOnlineId(sc.p1)
+	local b = Scene.findPlayerByOnlineId(sc.p2)
+	if not a or not b or a:isDead() or b:isDead() or not ZLCore.inReach(a, b) then
+		Scene.abort(args.key, "out_of_range")
+		return
+	end
+	sc.ready[id] = true
+	if sc.ready[sc.p1] and sc.ready[sc.p2] then
+		sc.go = true
+		sendServerCommand(ZomboLewdConfig.CommandName, "SceneGo", { key = args.key })
+	end
 end
 
 --- A player proposes sex to another player. The proposal is forwarded ONLY to
@@ -250,7 +279,6 @@ ServerCommands.AskSex = function(player, args)
 
 	-- u9: ask/accept/client all use the same ZLCore.inReach predicate.
 	local sqA = player:getSquare()
-	local sqB = target:getSquare()
 	if not ZLCore.inReach(player, target) then
 		sendServerCommand(player, ZomboLewdConfig.CommandName, "SexDeclined", { requesterId = player:getOnlineID(), reason = "out_of_range" })
 		return
@@ -287,7 +315,11 @@ ServerCommands.AcceptSex = function(player, args)
 	-- u2: AcceptSex must prove a live proposal existed (TTL = client prompt timeout).
 	local t = pendingAsks[player:getOnlineID()]
 	local e = t and t[requester:getOnlineID()]
-	if not e or e.anim ~= args.animationId or getTimestampMs() - e.at > 30000 then return end
+	if not e or e.anim ~= args.animationId or getTimestampMs() - e.at > 30000 then
+		sendServerCommand(player, ZomboLewdConfig.CommandName, "SexDeclined", { requesterId = requester:getOnlineID(), reason = "expired" })
+		sendServerCommand(requester, ZomboLewdConfig.CommandName, "SexDeclined", { requesterId = requester:getOnlineID(), reason = "expired" })
+		return
+	end
 	t[requester:getOnlineID()] = nil
 
 	-- u3: server-side proximity gate for player-player scenes (was client-only).
@@ -368,5 +400,13 @@ ServerCommands.NecroEnd = function(player, args)
 	pcall(zombie.setAlwaysKnockedDown, zombie, true)
 	pcall(zombie.setKnockedDown, zombie, true)
 end
+
+-- u10: смерть сметает предложения умершего (и входящие, и исходящие)
+Events.OnPlayerDeath.Add(function(p)
+	if not isServer() or not p then return end
+	local id = p:getOnlineID()
+	pendingAsks[id] = nil
+	for _, t in pairs(pendingAsks) do t[id] = nil end
+end)
 
 return ServerCommands

@@ -55,15 +55,17 @@ local function onAskForSex(worldObjects, contextMenu, position, requester, targe
 
   -- Мультиплеер: реальный удалённый игрок — сначала предложение, он соглашается.
   if contextMenu.Client.Multiplayer:isRemotePlayer(target) then
-    local ok = contextMenu.Client.Multiplayer:requestSex(
+    local ok, reason = contextMenu.Client.Multiplayer:requestSex(
       requester,
       target,
       selectedAnimation.id,
       string.format("ContextMenu_AskForSex_%s", sPosition)
     )
     if not ok then
-      DebugLog.log("[ZomboLewd] u9: requestSex refused (out of reach or not a remote player)")
-      HaloTextHelper.addBadText(requester, getText("IGUI_Phrase_out_of_reach"))
+      DebugLog.log("[ZomboLewd] u10: requestSex refused: " .. tostring(reason))
+      if reason == "out_of_reach" then
+        HaloTextHelper.addBadText(requester, getText("IGUI_Phrase_out_of_reach"))
+      end
     end
     return
   end
@@ -114,6 +116,11 @@ local function playCustomAnim(worldObjects, contextMenu, requester, target, test
   --local Anim_name=AnimfFileBuffer:readLine()
   --AnimfFileBuffer:close()
   --public static BufferedReader getModFileReader(String modId, String filename, boolean createIfNull)
+  -- u10: debug-строка не обходит согласие удалённого игрока
+  if contextMenu.Client.Multiplayer:isRemotePlayer(target) then
+    contextMenu.Client.Multiplayer:requestSex(requester, target, test_anim, "ContextMenu_AskForSex_Consent")
+    return
+  end
   local anim_to_play = contextMenu.Client.AnimationUtils:getCurrentAnimation(test_anim)
   contextMenu.Client.AnimationHandler.Play(
     worldObjects,

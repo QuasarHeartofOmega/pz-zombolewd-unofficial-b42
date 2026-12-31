@@ -10,6 +10,7 @@ local AnimationUtils  = require("ZomboLewd/Animation/ZomboLewdAnimationUtils")
 local AnimationHandler = require("ZomboLewd/Animation/ZomboLewdAnimationHandler")
 local ZombieHandler    = require("ZomboLewd/ZomboLewdZombieHandler")
 local ClothHandler     = require("ZomboLewd/ZomboLewdClothHandler")
+local ZLCompat         = require("ZomboLewd/ZLCompat")
 
 local ZLSexPlay = {}
 
@@ -701,16 +702,35 @@ function ZLSexPlay.playCustomWithZombie(player, zombie, animId)
     return true
 end
 
---- Start a mutual player-player scene on THIS client.
--- Runs from a "SceneStart" relay received from the server: both participants
--- start the same animation simultaneously, each driving their own character
--- through a timed action while the remote half is rendered via a bump.
-function ZLSexPlay.playWithRemote(me, partner, animationId)
+--- u10: MP player-player сцена. Синхронный busy-латч (один владелец), общий
+-- origin из серверного relay, барьер Ready/Go, cleanup не пишет чужому актёру.
+function ZLSexPlay.playWithRemote(me, partner, animationId, sceneArgs)
     if not me or not partner or me == partner then return false end
-    if ZLSexPlay.isBusy(me) then return false end
+    local scene = {
+        target = partner, action = nil, started = false, endedByServer = false,
+        key = sceneArgs and sceneArgs.key
+            or (sceneArgs and ZLCompat.sceneKey(sceneArgs.p1Id, sceneArgs.p2Id))
+            or ZLCompat.sceneKey(me:getOnlineID(), partner:getOnlineID()),
+    }
+    if ZLSexPlay.isBusy(me) then
+        -- сервер уже выделил слот — честно сообщаем отказ, а не молчим
+        notifyScene("SceneEnd", { kind = "player", key = scene.key,
+            p1Id = sceneArgs and sceneArgs.p1Id or me:getOnlineID(),
+            p2Id = sceneArgs and sceneArgs.p2Id or partner:getOnlineID(),
+            aborted = true })
+        return false
+    end
+    if not latchScene(me, scene) then return false end   -- СИНХРОННО, до очереди
 
     local animationData = AnimationUtils:getCurrentAnimation(animationId)
-    if not animationData then return false end
+    if not animationData then
+        unlatchScene(me, scene)
+        notifyScene("SceneEnd", { kind = "player", key = scene.key,
+            p1Id = sceneArgs and sceneArgs.p1Id or me:getOnlineID(),
+            p2Id = sceneArgs and sceneArgs.p2Id or partner:getOnlineID(),
+            aborted = true })
+        return false
+    end
 
     local WornedItems = {}
     local dressed = false
@@ -722,35 +742,42 @@ function ZLSexPlay.playWithRemote(me, partner, animationId)
         end
     end
 
-    local function cleanup(p)
-        activeSexScenes[p] = nil
+    local function cleanup(p, silent, aborted)
+        unlatchScene(p, scene)
         p:setVariable("AnimInProgress", false)
-        -- сбросить bump-подсветку удалённого партнёра
-        partner:setVariable("BumpDone", true)
-        -- пусть сервер объявит конец сцены, чтобы зрители сбросили зеркало
-        notifyScene("SceneEnd", {
-            kind = "player",
-            p1Id = me:getOnlineID(),
-            p2Id = partner:getOnlineID(),
-            p1Name = me:getUsername(),
-            p2Name = partner:getUsername(),
-        })
+        -- u10: запись BumpDone партнёра УБРАНА — чужой актёр не наш.
+        -- Сброс bump придёт серверным SceneEnd.
+        if not silent and not scene.endedByServer then
+            notifyScene("SceneEnd", {
+                kind = "player", key = scene.key,
+                p1Id = sceneArgs and sceneArgs.p1Id or me:getOnlineID(),
+                p2Id = sceneArgs and sceneArgs.p2Id or partner:getOnlineID(),
+                p1Name = sceneArgs and sceneArgs.p1Name or me:getUsername(),
+                p2Name = sceneArgs and sceneArgs.p2Name or partner:getUsername(),
+                aborted = aborted or nil,
+            })
+        end
     end
 
-    local ok = AnimationHandler.Play(
+    -- u10: общий origin/направление из серверного relay (одна точка на всех экранах)
+    local sceneSync
+    if type(sceneArgs) == "table" and type(sceneArgs.originX) == "number" then
+        sceneSync = { x = sceneArgs.originX, y = sceneArgs.originY, z = sceneArgs.originZ,
+            faceDx = sceneArgs.faceDx, faceDy = sceneArgs.faceDy }
+    end
+
+    local acts = AnimationHandler.Play(
         nil,
         { me, partner },
         animationData,
-        false,
+        true,   -- u10: disableCancel=true (паритет с зомби-сценами; отмена через abort)
         true,
         {
             Update = function(action)
-                if activeSexScenes[me] then
-                    activeSexScenes[me].action = action
-                end
+                if activeSexScenes[me] == scene then scene.action = action end
             end,
             Start = function(action)
-                activeSexScenes[me] = { target = partner, action = action }
+                scene.started = true
                 me:setVariable("AnimInProgress", true)
                 if getOptionValue("box_SUndress", true) then
                     WornedItems = ClothHandler.Undress(me)
@@ -758,21 +785,40 @@ function ZLSexPlay.playWithRemote(me, partner, animationId)
             end,
             Stop = function(action)
                 dressOnce()
-                cleanup(me)
+                cleanup(me, false, true)
             end,
             Perform = function(action)
                 dressOnce()
-                cleanup(me)
+                cleanup(me, false, false)
             end,
         },
-        true -- visualOther: партнёр только рендерится (bump), движется им сам его клиент
+        true, -- visualOther
+        sceneSync
     )
 
-    if not ok then
-        cleanup(me)
+    if not acts or not acts[1] then
+        cleanup(me, false, true)
         return false
     end
+    local action = acts[1]
+    action.holdUntilGo = true
+    -- ленивый require: ZLMultiplayer требует ZLSexPlay на этапе загрузки
+    local MP = require("ZomboLewd/ZLMultiplayer")
+    MP.awaitGo(scene.key, action)
+    sendClientCommand(getPlayer(), ZomboLewdConfig.CommandName, "SceneReady", { key = scene.key })
     return true
+end
+
+--- u10: конец сцены, пришедший с сервера — гасим свою половину тихо.
+function ZLSexPlay.endByKey(key)
+    if not key then return end
+    for p, sc in pairs(activeSexScenes) do
+        if sc.key == key then
+            sc.endedByServer = true
+            if sc.action then sc.action:forceStop() else unlatchScene(p, sc) end
+            return
+        end
+    end
 end
 
 return ZLSexPlay

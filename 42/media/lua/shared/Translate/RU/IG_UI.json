@@ -24,6 +24,8 @@
 	"IGUI_SexAsk_Text" : "Игрок %1 хочет заняться сексом с вами (%2). Согласиться?",
 	"IGUI_Phrase_sex_request" : "Запрос на секс отправлен",
 	"IGUI_Phrase_sex_declined" : "Ваше предложение по сексу было отклонено",
+	"IGUI_Phrase_sex_busy" : "Партнёр сейчас занят.",
+	"IGUI_Phrase_sex_expired" : "Предложение устарело.",
 	"IGUI_Phrase_npc_accept_sex" : "Ладно. Иди сюда...",
 	"IGUI_Phrase_npc_same_sex" : "Я не по этой части, извини.",
 	"IGUI_Phrase_npc_careful_sex": "Не сейчас, извини.",

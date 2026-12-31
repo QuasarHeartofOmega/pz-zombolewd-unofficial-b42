@@ -2,7 +2,7 @@
 -- every function takes plain values so the whole file is unit-testable off-game.
 local ZLCompat = {}
 
-ZLCompat.PATCH = "4.0.0-u9"
+ZLCompat.PATCH = "4.0.0-u10"
 ZLCompat.MAX_REACH = 1.5          -- tiles, horizontal, same z level
 ZLCompat.MAX_WAIT_TICKS = 250     -- matches the escape hatch already used by ZLSexPlay
 ZLCompat.REALIGN_DEADZONE = 0.35  -- below this drift do not touch coordinates at all
@@ -199,6 +199,13 @@ end
 -- Once-per-target drain marker, modData-based (dedicated-safe).
 function ZLCompat.drainSpent(md)
     return type(md) == "table" and md.zomboLewdDrained == true
+end
+
+-- u10: детерминированный ключ player-player сцены (меньший id первым).
+function ZLCompat.sceneKey(a, b)
+    a, b = tonumber(a) or 0, tonumber(b) or 0
+    if a > b then a, b = b, a end
+    return a .. "_" .. b
 end
 
 _G.ZLCompat = ZLCompat

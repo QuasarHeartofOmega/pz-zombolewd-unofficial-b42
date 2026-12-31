@@ -5,6 +5,7 @@
 -- players in multiplayer actually see the animation and it does not "rubber
 -- band" back to whatever the server thinks the zombie is doing.
 local ZombieHandler = require("ZomboLewd/ZomboLewdZombieHandler")
+local ZLCompat = require("ZomboLewd/ZLCompat")
 
 local Scene = {}
 
@@ -107,70 +108,89 @@ function Scene.stopZombie(args)
     broadcast("SceneEnd", { kind = "zombie", targetId = args.targetId })
 end
 
--- u9: server-side registry of players currently inside a scene. Entries expire
--- on their own so a crashed client cannot lock a player out forever.
+-- u10: реестр сцен. activePlayers: onlineId -> sceneKey; scenes: key -> сцена.
 local activePlayers = {}
-local PLAYER_SCENE_TTL = 120000
-local function sweepPlayers(nowMs)
-    for id, e in pairs(activePlayers) do
-        if nowMs - (e.at or 0) > (e.durMs or PLAYER_SCENE_TTL) then activePlayers[id] = nil end
-    end
+local scenes = {}
+local PLAYER_SCENE_TTL = 120000     -- страховка, не «длительность анимации»
+local READY_TIMEOUT_MS = 4000
+
+local function sweepScenes(nowMs)
+	for key, sc in pairs(scenes) do
+		if not sc.go and nowMs - sc.at > READY_TIMEOUT_MS then
+			Scene.abort(key, "not_ready")
+		elseif nowMs - sc.at > sc.durMs then
+			Scene.abort(key, "expired")
+		end
+	end
 end
+
+function Scene.get(key) return scenes[key] end
 
 function Scene.isBusy(player)
-    if not player then return false end
-    sweepPlayers(getTimestampMs())
-    return activePlayers[player:getOnlineID()] ~= nil
+	if not player then return false end
+	sweepScenes(getTimestampMs())
+	return activePlayers[player:getOnlineID()] ~= nil
 end
 
-function Scene.isParticipant(player, args)
-    if not player or type(args) ~= "table" then return false end
-    local id = player:getOnlineID()
-    if args.p1Id == id or args.p2Id == id then return true end
-    if activePlayers[id] then return true end
-    local name = player:getUsername()
-    return name ~= nil and name ~= "" and (args.p1Name == name or args.p2Name == name)
+-- единственная точка закрытия: реестр снимается ДО broadcast → повторный SceneEnd игнорируется
+local function closeScene(key, aborted, reason)
+	local sc = scenes[key]
+	if not sc then return end
+	scenes[key] = nil
+	activePlayers[sc.p1] = nil
+	activePlayers[sc.p2] = nil
+	broadcast("SceneEnd", {
+		kind = "player", key = key,
+		p1Id = sc.p1, p2Id = sc.p2, p1Name = sc.p1Name, p2Name = sc.p2Name,
+		aborted = aborted or nil, reason = reason,
+	})
 end
+function Scene.finish(key) closeScene(key, false, nil) end
+function Scene.abort(key, reason) closeScene(key, true, reason) end
 
---- Broadcast a consensual two-player scene to all clients. Each participant's
--- own client plays its half locally; everyone else just mirrors both actors.
 function Scene.startPlayers(requester, partner, animationId)
-    if not isServer() then return end
-    if not requester or not partner or requester == partner then return end
-    if Scene.isBusy(requester) or Scene.isBusy(partner) then return end
+	if not isServer() then return end
+	if not requester or not partner or requester == partner then return end
+	if Scene.isBusy(requester) or Scene.isBusy(partner) then return end
 
-    local nowMs = getTimestampMs()
-    activePlayers[requester:getOnlineID()] = { at = nowMs, durMs = PLAYER_SCENE_TTL, partner = partner:getOnlineID() }
-    activePlayers[partner:getOnlineID()]   = { at = nowMs, durMs = PLAYER_SCENE_TTL, partner = requester:getOnlineID() }
+	local p1, p2 = requester:getOnlineID(), partner:getOnlineID()
+	local key = ZLCompat.sceneKey(p1, p2)
+	scenes[key] = {
+		p1 = p1, p2 = p2,
+		p1Name = requester:getUsername(), p2Name = partner:getUsername(),
+		at = getTimestampMs(), durMs = PLAYER_SCENE_TTL,
+		ready = {}, finished = {}, go = false,
+	}
+	activePlayers[p1] = key
+	activePlayers[p2] = key
 
-    local sq = requester:getSquare()
-    broadcast("SceneStart", {
-        kind        = "player",
-        p1Id        = requester:getOnlineID(),
-        p1Name      = requester:getUsername(),
-        p2Id        = partner:getOnlineID(),
-        p2Name      = partner:getUsername(),
-        animationId = animationId,
-        x           = sq and sq:getX() or 0,
-        y           = sq and sq:getY() or 0,
-        z           = sq and sq:getZ() or 0,
-    })
-end
-
---- Broadcast the end of a player-player scene so viewers clear the mirrored
--- bump poses of both participants.
-function Scene.endPlayers(args)
-    if not isServer() then return end
-    -- u9: free both slots; ids are authoritative, names are kept for old clients.
-    if args and args.p1Id ~= nil then activePlayers[args.p1Id] = nil end
-    if args and args.p2Id ~= nil then activePlayers[args.p2Id] = nil end
-    broadcast("SceneEnd", {
-        kind   = "player",
-        p1Id   = args and args.p1Id,
-        p2Id   = args and args.p2Id,
-        p1Name = args and args.p1Name,
-        p2Name = args and args.p2Name,
-    })
+	-- u10: единый origin (центр тайла инициатора) + вектор «лицом к партнёру»
+	local sq, psq = requester:getSquare(), partner:getSquare()
+	local fdx, fdy = 0, 1
+	if sq and psq then
+		local dx, dy = psq:getX() - sq:getX(), psq:getY() - sq:getY()
+		if dx ~= 0 or dy ~= 0 then
+			local len = math.sqrt(dx * dx + dy * dy)
+			fdx, fdy = dx / len, dy / len
+		end
+	end
+	broadcast("SceneStart", {
+		kind        = "player",
+		key         = key,
+		p1Id        = p1,
+		p1Name      = requester:getUsername(),
+		p2Id        = p2,
+		p2Name      = partner:getUsername(),
+		animationId = animationId,
+		x           = sq and sq:getX() or 0,
+		y           = sq and sq:getY() or 0,
+		z           = sq and sq:getZ() or 0,
+		originX     = sq and (sq:getX() + 0.5) or 0,
+		originY     = sq and (sq:getY() + 0.5) or 0,
+		originZ     = sq and sq:getZ() or 0,
+		faceDx      = fdx,
+		faceDy      = fdy,
+	})
 end
 
 --- Server-side keep-alive: while a zombie belongs to an active scene, keep its
@@ -205,5 +225,18 @@ local function onZombieUpdate(zombie)
 end
 
 Events.OnZombieUpdate.Add(onZombieUpdate)
+
+Events.OnTick.Add(function()
+	if isServer() then sweepScenes(getTimestampMs()) end
+end)
+
+-- u10: смерть участника закрывает его сцену (broadcast погасит bump у всех)
+Events.OnPlayerDeath.Add(function(p)
+	if not isServer() or not p then return end
+	local id = p:getOnlineID()
+	for key, sc in pairs(scenes) do
+		if sc.p1 == id or sc.p2 == id then Scene.abort(key, "death") end
+	end
+end)
 
 return Scene

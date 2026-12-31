@@ -24,6 +24,8 @@
 	"IGUI_SexAsk_Text" : "%1 wants to have sex with you (%2). Agree?",
 	"IGUI_Phrase_sex_request" : "Sex request sent",
 	"IGUI_Phrase_sex_declined" : "Your sex request was declined",
+	"IGUI_Phrase_sex_busy" : "Your partner is busy right now.",
+	"IGUI_Phrase_sex_expired" : "The proposal has expired.",
 	"IGUI_Phrase_npc_accept_sex" : "Alright. Come here...",
 	"IGUI_Phrase_npc_same_sex" : "Not that way inclined, sorry.",
 	"IGUI_Phrase_npc_careful_sex": "Not now, sorry.",

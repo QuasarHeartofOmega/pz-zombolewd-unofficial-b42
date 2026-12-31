@@ -24,6 +24,7 @@ local ISTimedActionQueue   = ISTimedActionQueue
 local luautils             = luautils
 local ignoredKeyframeNames = {}
 local ZLCompat             = require("ZomboLewd/ZLCompat")
+local ZLCore               = require("ZomboLewd/ZLCore")
 
 -- Derive our custom action
 local ISAnimationAction = ISBaseTimedAction:derive("ISZomboLewdAnimationAction")
@@ -52,30 +53,38 @@ function AnimationHandler.AssignPositions(actors, animationData)
         table.insert(available, posData)
     end
 
-    local assigned = {}
-    for _, actor in ipairs(actors) do
-        local gender = actor:isFemale() and "Female" or "Male"
-        local chosen
+    -- u10: в MP player-player порядок актёров ЕДИН на всех экранах — по onlineId.
+    -- Зомби/SP не трогаем: там порядок вызова и так один.
+    local order = {}
+    for _, a in ipairs(actors) do table.insert(order, a) end
+    local netPlayers = isClient()
+    if netPlayers then
+        for _, a in ipairs(order) do
+            if type(a.isZombie) == "function" and a:isZombie() then netPlayers = false break end
+            local ok, id = pcall(a.getOnlineID, a)
+            if not ok or type(id) ~= "number" or id < 0 then netPlayers = false break end
+        end
+    end
+    if netPlayers then
+        table.sort(order, function(a, b) return a:getOnlineID() < b:getOnlineID() end)
+    end
 
-        -- Prefer a slot matching the actor gender (Female never takes a Male slot)
+    local assigned, slotOf = {}, {}
+    for _, actor in ipairs(order) do
+        local gender = actor:isFemale() and "Female" or "Male"
+        local chosen, chosenIdx
         for p = #available, 1, -1 do
             local posInfo = available[p]
             if not (gender == "Female" and posInfo.gender == "Male") then
-                chosen = table.remove(available, p)
-                break
+                chosen = table.remove(available, p); chosenIdx = p; break
             end
         end
-
-        -- Fallback: any leftover slot so an actor never stays without one
         if not chosen and #available > 0 then
-            chosen = table.remove(available)
+            chosen = table.remove(available); chosenIdx = #available + 1
         end
-
-        if chosen then
-            assigned[actor] = chosen
-        end
+        if chosen then assigned[actor] = chosen; slotOf[actor] = chosenIdx end
     end
-    return assigned
+    return assigned, slotOf   -- второй возврат старые вызовы игнорируют
 end
 
 --- Safe position template when the animation data is somehow empty.
@@ -109,6 +118,31 @@ end
 -- u8: spread reverted to 0 (shared origin, as in original 4.0). The animation
 -- assets already encode the pair's relative pose; the u7 0.4-tile spread on
 -- top of it produced the "extreme offset" regression.
+-- u10: направление из вектора «лицом к партнёру» и противоположное направление.
+local function dirFromVector(dx, dy)
+    local D = IsoDirections
+    if type(D) ~= "table" or type(dx) ~= "number" or type(dy) ~= "number" then return nil end
+    local ax, ay = math.abs(dx), math.abs(dy)
+    if ax < 0.35 then return dy < 0 and D.N or D.S end
+    if ay < 0.35 then return dx < 0 and D.W or D.E end
+    if dx > 0 then return dy < 0 and D.NE or D.SE end
+    return dy < 0 and D.NW or D.SW
+end
+
+local function oppositeDir(dir)
+    local D = IsoDirections
+    if type(D) ~= "table" or dir == nil then return nil end
+    if dir == D.N then return D.S end
+    if dir == D.S then return D.N end
+    if dir == D.E then return D.W end
+    if dir == D.W then return D.E end
+    if dir == D.NE then return D.SW end
+    if dir == D.SW then return D.NE end
+    if dir == D.NW then return D.SE end
+    if dir == D.SE then return D.NW end
+    return nil
+end
+
 local DEFAULT_SPREAD = 0
 
 -- Unit vector of an IsoDirections value. B42 exposes the enum constants; the
@@ -146,7 +180,7 @@ AnimationHandler.isRemoteActor = isRemoteActor
 -- visualOther (optional): actors[2..] are remote players (they are rendered
 -- with a bump animation only — no walk, no timed action, no position writes).
 --------------------------------------------------------------------------------
-function AnimationHandler.Play(worldObjects, actors, animationData, disableCancel, disableWalk, callbacks, visualOther)
+function AnimationHandler.Play(worldObjects, actors, animationData, disableCancel, disableWalk, callbacks, visualOther, sceneSync)
     DebugLog.log("[Zombolewd] /AnimationHandler.Play/")
 
     disableWalk   = disableWalk or false
@@ -206,7 +240,8 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
             -- u9: remote partners use the very same predicate as the server gate.
             local ok, why
             if isRemoteActor(b) then
-                ok = ZLCompat.inReach(a:getX(), a:getY(), a:getZ(), b:getX(), b:getY(), b:getZ())
+                -- u10: те же КВАДРАТЫ, что на сервере — отказ симметричен на обоих клиентах
+                ok = ZLCore.inReach(a, b)
                 if not ok then why = "remote partner beyond COMMAND_REACH" end
             else
                 ok, why = ZLCompat.reach(a:getX(), a:getY(), a:getZ(), b:getX(), b:getY(), b:getZ(), maxDist)
@@ -223,28 +258,32 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
 
     -- Stable scene coordinates: use the tile centers instead of the live
     -- (moving/lerped) actor coordinates so the couple doesn't drift frame by frame.
-    local originSquare = actors[1]:getSquare() or actors[1]:getCell()
-    -- u7: tile CENTER, not the corner (A7 re-check). The symmetric spread keeps
-    -- the pair aligned under either origin, but a corner origin let the initial
-    -- snap place an actor up to sqrt(2)+0.2 tiles from its originalPos, past
-    -- MAX_RESTORE=1.0, so complete() silently skipped the position restore.
-    -- Center bounds the placement to sqrt(0.5)+0.2 < 1.0.
-    local originX, originY, originZ = originSquare:getX() + 0.5, originSquare:getY() + 0.5, originSquare:getZ()
-    local originDir = actors[1]:getDir()
+    -- u10: общий origin из серверного relay (player-player MP); иначе — как было.
+    local originX, originY, originZ, originDir
+    if type(sceneSync) == "table" and type(sceneSync.x) == "number" then
+        originX, originY, originZ = sceneSync.x, sceneSync.y, sceneSync.z
+        originDir = dirFromVector(sceneSync.faceDx, sceneSync.faceDy) or actors[1]:getDir()
+    else
+        local originSquare = actors[1]:getSquare() or actors[1]:getCell()
+        originX, originY, originZ = originSquare:getX() + 0.5, originSquare:getY() + 0.5, originSquare:getZ()
+        originDir = actors[1]:getDir()
+    end
     local queuedActions = {}
 
     -- Assign each actor to a valid position (deterministic across clients so
     -- remote scenes show the same slot per actor everywhere)
-    local assigned = AnimationHandler.AssignPositions(actors, animationData)
+    local assigned, slotOf = AnimationHandler.AssignPositions(actors, animationData)
 
     -- Remote partners: render them with a bump animation, they never get a
     -- timed action or any position write (server owns them)
+    -- u10: bump партнёра ставится в тик старта своей анимации (start()), не в Play.
+    local remoteBumps = {}
     if visualOther then
         for i = 2, #actors do
             local actor = actors[i]
             local posInfo = assigned[actor]
             if actor and posInfo and posInfo.stages[1].perform then
-                actor:setBumpType(posInfo.stages[1].perform)
+                table.insert(remoteBumps, { actor = actor, anim = posInfo.stages[1].perform })
             end
         end
     end
@@ -284,7 +323,11 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
             -- away when its server-side AI tries to move it.
             action.holdPos          = { x = originX + (offset.x or 0), y = originY + (offset.y or 0), z = originZ }
             action.scenePosition    = { x = originX, y = originY, z = originZ }
-            action.sceneFacing      = (#actors > 1) and originDir or nil
+            local facing = originDir
+            if sceneSync and slotOf and slotOf[actor] == 2 then
+                facing = oppositeDir(originDir) or originDir   -- слоты смотрят друг на друга
+            end
+            action.sceneFacing    = (#actors > 1) and facing or nil
             -- u3: initial placement. Without a snap the pair starts up to the
             -- walk residue apart and the 0.35 deadzone never corrects it.
             if not (visualOther and idx > 1) then
@@ -298,6 +341,7 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
             action.waitingStarted   = false
             action.callbacks        = callbacks
             action.otherActions     = #actors > 1 and queuedActions
+            action.remoteBumps     = remoteBumps
 
             if disableCancel then
                 action.stopOnRun  = false
@@ -338,6 +382,15 @@ end
 
 function ISAnimationAction:waitToStart()
     DebugLog.log("[Zombolewd] /ISAnimationAction:waitToStart/")    
+    -- u10: барьер старта — ждём серверный SceneGo (оба клиента готовы)
+    if self.holdUntilGo then
+        self.waitTicks = (self.waitTicks or 0) + 1
+        if ZLCompat.waitExpired(self.waitTicks, 360) then   -- ~6 с при 60 fps
+            DebugLog.log("[ZomboLewd] SceneGo timeout, aborting scene")
+            self:forceStop()
+        end
+        return true
+    end
     local continue = self.character:shouldBeTurning()
     -- u1: bounded wait. A partner that never starts (declined consent, not loaded,
     -- remote half not queued) must not lock this actor in an endless facing loop.
@@ -597,6 +650,10 @@ function ISAnimationAction:start()
                 other.character:setBumpType(other.animation)
                 other.waitingStarted = true
             end
+        end
+        -- u10: bump удалённого партнёра — в тот же тик, что и старт своей анимации
+        for _, rb in ipairs(self.remoteBumps or {}) do
+            if rb.actor and rb.actor.setBumpType then rb.actor:setBumpType(rb.anim) end
         end
     end
 

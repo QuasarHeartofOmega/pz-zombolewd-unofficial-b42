@@ -66,6 +66,10 @@ ClientCommands.SceneEnd = function(args)
 	ZLMultiplayer.onSceneEnd(args)
 end
 
+ClientCommands.SceneGo = function(args)
+	if args and args.key then ZLMultiplayer.releaseGo(args.key) end
+end
+
 ClientCommands.SexAsk = function(args)
 	ZLMultiplayer.showSexAsk(args)
 end

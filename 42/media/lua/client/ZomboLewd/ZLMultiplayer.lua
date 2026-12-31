@@ -10,6 +10,8 @@ local ZLSexPlay        = require("ZomboLewd/ZLSexPlay")
 local AnimationUtils   = require("ZomboLewd/Animation/ZomboLewdAnimationUtils")
 local AnimationHandler = require("ZomboLewd/Animation/ZomboLewdAnimationHandler")
 local ZombieHandler    = require("ZomboLewd/ZomboLewdZombieHandler")
+local ZLCompat         = require("ZomboLewd/ZLCompat")
+local ZLCore           = require("ZomboLewd/ZLCore")
 
 local ZLMultiplayer = {}
 
@@ -76,10 +78,11 @@ end
 
 --- Entry from the context menu: propose sex to a remote player.
 function ZLMultiplayer.requestSex(me, target, animationId, positionKey)
-    if not me or not target or not animationId then return false end
-    if not isClient() then return false end
-    if not ZLMultiplayer.isRemotePlayer(target) then return false end
-
+    if not me or not target or not animationId then return false, "bad_args" end
+    if not isClient() then return false, "not_client" end
+    if not ZLMultiplayer.isRemotePlayer(target) then return false, "not_remote" end
+    -- u10: тот же предикат, что на сервере; «далеко» отказывается ДО отправки
+    if not ZLCore.inReach(me, target) then return false, "out_of_reach" end
     sendClientCommand(getPlayer(), ZomboLewdConfig.CommandName, "AskSex", {
         targetId    = target:getOnlineID(),
         targetName  = target:getUsername(),
@@ -172,9 +175,13 @@ end
 function ZLMultiplayer.onSexDeclined(args)
     if not isClient() then return end
     local me = getPlayer()
-    if me and (args and args.requesterId) then
-        me:Say(getText("IGUI_Phrase_sex_declined"))
-    end
+    if not me then return end
+    local reason = args and args.reason
+    local key = "IGUI_Phrase_sex_declined"
+    if reason == "out_of_range" then key = "IGUI_Phrase_out_of_reach"
+    elseif reason == "busy" then key = "IGUI_Phrase_sex_busy"
+    elseif reason == "expired" then key = "IGUI_Phrase_sex_expired" end
+    me:Say(getText(key))
 end
 
 --------------------------------------------------------------------------------
@@ -182,6 +189,7 @@ end
 --------------------------------------------------------------------------------
 
 local pendingScene   = nil
+local pendingWalk    = false
 local pendingSceneAt = 0
 local lastRetryMs    = 0
 
@@ -207,9 +215,23 @@ end
 function ZLMultiplayer.onSceneEnd(args)
     if not isClient() or not args then return end
     if (args.kind or "") == "player" then
-        for _, name in ipairs({ args.p1Name, args.p2Name }) do
-            local p = ZLMultiplayer.findPlayerByUsername(name)
-            if p then p:setVariable("BumpDone", true) end
+        local key = args.key or (args.p1Id and args.p2Id
+            and ZLCompat.sceneKey(args.p1Id, args.p2Id) or nil)
+        if key then ZLMultiplayer.abortGo(key) end
+        local function resolve(pid, name)
+            local p = pid and ZLMultiplayer.findPlayerByOnlineId(pid) or nil
+            if not p and name then p = ZLMultiplayer.findPlayerByUsername(name) end
+            return p
+        end
+        for _, pair in ipairs({ { args.p1Id, args.p1Name }, { args.p2Id, args.p2Name } }) do
+            local p = resolve(pair[1], pair[2])
+            if p then
+                if p == getPlayer() then
+                    ZLSexPlay.endByKey(key)          -- свою сцену гасим тихо
+                else
+                    p:setVariable("BumpDone", true)  -- чужой — только зеркальный сброс
+                end
+            end
         end
         return
     end
@@ -230,27 +252,45 @@ function ZLMultiplayer._startPlayerScene(args)
     local isPartner   = args.p2Id and args.p2Id == localId
 
     if isRequester or isPartner then
-        -- u8 (problem 11): username can lag behind on join — resolve by onlineId too.
         local partner = isRequester
             and (ZLMultiplayer.findPlayerByUsername(args.p2Name) or ZLMultiplayer.findPlayerByOnlineId(args.p2Id))
             or (ZLMultiplayer.findPlayerByUsername(args.p1Name) or ZLMultiplayer.findPlayerByOnlineId(args.p1Id))
-        if partner then
-            pendingScene = nil
-            ZLSexPlay.playWithRemote(me, partner, args.animationId)
-        else
-            -- партнёр ещё не загрузился рядом — пробуем позже
-            pendingScene   = args
+        if not partner then
+            pendingScene = args
             pendingSceneAt = getTimestampMs()
+            return
         end
+        -- u10: сначала подойти ногами к общему origin; снап только с близкой дистанции
+        local ox, oy, oz = args.originX, args.originY, args.originZ
+        if type(ox) == "number" then
+            local near = ZLCompat.reach(me:getX(), me:getY(), me:getZ(), ox, oy, oz, 0.75)
+            if not near then
+                if not pendingWalk then
+                    pendingWalk = true
+                    luautils.walkAdj(me, getCell():getGridSquare(math.floor(ox), math.floor(oy), oz))
+                end
+                pendingScene = args
+                pendingSceneAt = pendingSceneAt or getTimestampMs()
+                return
+            end
+        end
+        pendingWalk = false
+        pendingScene = nil
+        ZLSexPlay.playWithRemote(me, partner, args.animationId, args)
         return
     end
 
-    -- зритель: просто зеркалим bump обоих участников
-    local p1 = ZLMultiplayer.findPlayerByUsername(args.p1Name)
-    local p2 = ZLMultiplayer.findPlayerByUsername(args.p2Name)
+    -- зритель: id-first резолв + ретрай (u10), иначе сцена была невидима навсегда
+    local p1 = ZLMultiplayer.findPlayerByOnlineId(args.p1Id)
+        or ZLMultiplayer.findPlayerByUsername(args.p1Name)
+    local p2 = ZLMultiplayer.findPlayerByOnlineId(args.p2Id)
+        or ZLMultiplayer.findPlayerByUsername(args.p2Name)
     if p1 and p2 then
         pendingScene = nil
         AnimationHandler.PlayVisual({ p1, p2 }, AnimationUtils:getCurrentAnimation(args.animationId))
+    else
+        pendingScene = args
+        pendingSceneAt = getTimestampMs()
     end
 end
 
@@ -274,8 +314,20 @@ local function onUpdate()
         if now - lastRetryMs < 250 then return end
         lastRetryMs = now
         if now - pendingSceneAt > 8000 then
-            DebugLog.log("[ZomboLewd] pending player scene dropped after 8s: partner object not resolvable")
+            DebugLog.log("[ZomboLewd] pending player scene dropped after 8s")
+            local args = pendingScene
             pendingScene = nil
+            pendingWalk = false
+            local me = getPlayer()
+            if me and args and (args.p1Id == me:getOnlineID() or args.p2Id == me:getOnlineID()) then
+                -- u10: участник не смог начать — освобождаем серверные слоты сразу
+                sendClientCommand(getPlayer(), ZomboLewdConfig.CommandName, "SceneEnd", {
+                    kind = "player", key = args.key,
+                    p1Id = args.p1Id, p2Id = args.p2Id,
+                    p1Name = args.p1Name, p2Name = args.p2Name,
+                    aborted = true,
+                })
+            end
             return
         end
         ZLMultiplayer._startPlayerScene(pendingScene)
@@ -285,7 +337,28 @@ end
 Events.OnPlayerUpdate.Add(onUpdate)
 
 Events.OnPlayerDeath.Add(function(p)
-    if p == getPlayer() then ZLMultiplayer._dismissPrompt() end
+    if p == getPlayer() then
+        local args = ZLMultiplayer.promptArgs
+        ZLMultiplayer._dismissPrompt()
+        if args then ZLMultiplayer.declineSex(args) end   -- u10: инициатор получает ответ
+    end
 end)
+
+-- u10: ожидание серверного SceneGo (барьер старта)
+local awaitingGo = {}
+function ZLMultiplayer.awaitGo(key, action)
+    if key then awaitingGo[key] = { action = action } end
+end
+function ZLMultiplayer.releaseGo(key)
+    local e = awaitingGo[key]; awaitingGo[key] = nil
+    if e and e.action then e.action.holdUntilGo = false end
+end
+function ZLMultiplayer.abortGo(key)
+    local e = awaitingGo[key]; awaitingGo[key] = nil
+    if e and e.action then
+        e.action.holdUntilGo = false
+        e.action:forceStop()
+    end
+end
 
 return ZLMultiplayer
