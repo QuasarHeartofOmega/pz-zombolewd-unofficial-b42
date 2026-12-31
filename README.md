@@ -1,3 +1,60 @@
+# ⛔ РАЗРАБОТКА ПРЕКРАЩЕНА / DEVELOPMENT DISCONTINUED
+
+**Патч-слой закрыт 2026-12-31. Последняя ревизия — u10.**
+
+## ➡️ **[ПЕРЕЙТИ НА ПРЕЕМНИКА: Let's have some fun (LHSF)](https://github.com/QuasarHeartofOmega/pz-lhsf)**
+### Активная ветка: **[v0.1-alpha](https://github.com/QuasarHeartofOmega/pz-lhsf/tree/v0.1-alpha)**
+
+---
+
+**Почему закрыт.** Дело не в отдельных багах, а в архитектуре: у сцены нет единого
+владельца — client, server и shared независимо реконструируют её состояние. Отсюда
+7 механизмов удержания тела, 232 pcall, 49 проверок isClient/isServer и фиксы по кругу
+(гейт дистанции правился 7 раз, геометрия u1→u3→u7→откат в u8). Патчами не лечится.
+
+**Известное состояние u10 (здесь исправляться НЕ будет):**
+- предложение игроку в coop не срабатывает: после «replacing dead player» getOnlineID() = -1,
+  isRemotePlayer отсекает живого удалённого игрока;
+- некро в MP: клиентский reanimate создаёт тело с id=-1, движок его вычищает
+  («removing stale zombie id=-1») — труп исчезает у инициатора;
+- соло-анимация сбрасывается через ~35 мс, очередь одевания затирается;
+- серверный краш ZomboLewdTraits.lua:18 (PZAPI.ModOptions = null на сервере);
+- два бага самого u10: pendingSceneAt or getTimestampMs() при Lua-truthy нуле;
+  индекс слота из остатка available.
+
+**Преемник.** LHSF — самостоятельный мод (id LHSF), вся логика с нуля, сервер —
+единственный владелец сцены. Ассеты оригинала сохранены со 100% указанием авторов.
+⚠️ LHSF и ZomboLewdFramework НЕ включать одновременно — перекрывают одни текстуры,
+fileGuidTable.xml и имена анимаций.
+
+**История сохранена:** ветки патч-слоя, теги и релизы доступны для чтения
+(полная инвентаризация — в [`DISCONTINUED.md`](DISCONTINUED.md)).
+Оригинальный мод: https://github.com/G-Vodan/LLZomboLewd
+
+---
+
+## 🇬🇧 English (short version)
+
+**Development discontinued 2026-12-31. Last revision — u10.**
+➡️ Move to the successor mod **[Let's have some fun (LHSF)](https://github.com/QuasarHeartofOmega/pz-lhsf)**,
+active branch **[v0.1-alpha](https://github.com/QuasarHeartofOmega/pz-lhsf/tree/v0.1-alpha)**.
+
+Reason: not individual bugs but architecture — the scene has no single owner; client, server and
+shared each reconstruct its state independently. This cannot be cured by patches.
+
+Known broken in u10 (will NOT be fixed here): coop offer never fires (`getOnlineID()` = -1 after
+"replacing dead player", `isRemotePlayer` drops the live remote player); MP necro reanimation spawns
+a body with id=-1 that the engine strips ("removing stale zombie id=-1"); SP animation resets after
+~35 ms and the dressing queue is overwritten; server crash at `ZomboLewdTraits.lua:18`
+(`PZAPI.ModOptions` is null on the server); two defects in u10 itself (`pendingSceneAt or
+getTimestampMs()` with a Lua-truthy zero, slot index taken from the remainder of `available`).
+
+⚠️ Never enable LHSF and ZomboLewdFramework together — they overlap on textures,
+`fileGuidTable.xml` and animation names. History (branches, tags, releases) is preserved read-only.
+Original mod: https://github.com/G-Vodan/LLZomboLewd
+
+---
+
 # pz-zombolewd-unofficial-b42
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
