@@ -48,7 +48,10 @@ end
 function Scene.startZombie(requester, args)
     if not isServer() then return end
     local zombie = ZombieHandler.FindByOnlineId(args and args.targetId)
-    if not zombie or zombie:isDead() then return end
+    -- u9: a corpse holding an A-Life necro lease is a valid scene target.
+    local zmd = zombie and zombie:getModData()
+    local leased = zmd and zmd.zomboLewdNecroLease
+    if not zombie or (zombie:isDead() and not leased) then return end
 
     ZombieHandler.ForceSubdue(zombie)
 
@@ -104,11 +107,41 @@ function Scene.stopZombie(args)
     broadcast("SceneEnd", { kind = "zombie", targetId = args.targetId })
 end
 
+-- u9: server-side registry of players currently inside a scene. Entries expire
+-- on their own so a crashed client cannot lock a player out forever.
+local activePlayers = {}
+local PLAYER_SCENE_TTL = 120000
+local function sweepPlayers(nowMs)
+    for id, e in pairs(activePlayers) do
+        if nowMs - (e.at or 0) > (e.durMs or PLAYER_SCENE_TTL) then activePlayers[id] = nil end
+    end
+end
+
+function Scene.isBusy(player)
+    if not player then return false end
+    sweepPlayers(getTimestampMs())
+    return activePlayers[player:getOnlineID()] ~= nil
+end
+
+function Scene.isParticipant(player, args)
+    if not player or type(args) ~= "table" then return false end
+    local id = player:getOnlineID()
+    if args.p1Id == id or args.p2Id == id then return true end
+    if activePlayers[id] then return true end
+    local name = player:getUsername()
+    return name ~= nil and name ~= "" and (args.p1Name == name or args.p2Name == name)
+end
+
 --- Broadcast a consensual two-player scene to all clients. Each participant's
 -- own client plays its half locally; everyone else just mirrors both actors.
 function Scene.startPlayers(requester, partner, animationId)
     if not isServer() then return end
     if not requester or not partner or requester == partner then return end
+    if Scene.isBusy(requester) or Scene.isBusy(partner) then return end
+
+    local nowMs = getTimestampMs()
+    activePlayers[requester:getOnlineID()] = { at = nowMs, durMs = PLAYER_SCENE_TTL, partner = partner:getOnlineID() }
+    activePlayers[partner:getOnlineID()]   = { at = nowMs, durMs = PLAYER_SCENE_TTL, partner = requester:getOnlineID() }
 
     local sq = requester:getSquare()
     broadcast("SceneStart", {
@@ -128,8 +161,13 @@ end
 -- bump poses of both participants.
 function Scene.endPlayers(args)
     if not isServer() then return end
+    -- u9: free both slots; ids are authoritative, names are kept for old clients.
+    if args and args.p1Id ~= nil then activePlayers[args.p1Id] = nil end
+    if args and args.p2Id ~= nil then activePlayers[args.p2Id] = nil end
     broadcast("SceneEnd", {
         kind   = "player",
+        p1Id   = args and args.p1Id,
+        p2Id   = args and args.p2Id,
         p1Name = args and args.p1Name,
         p2Name = args and args.p2Name,
     })

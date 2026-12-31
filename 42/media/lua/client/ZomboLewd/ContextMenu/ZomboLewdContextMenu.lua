@@ -116,17 +116,22 @@ local function zombiesOnSquare(square)
   return result
 end
 
+-- u9: B42 IsoAnimal derives from IsoPlayer; never treat an animal as a player.
+local function notAnimal(o)
+  return not (type(o.isAnimal) == "function" and o:isAnimal())
+end
+
 --- Find a remote (non-local) player standing on the given square.
 local function remotePlayerOnSquare(square, localPlayer)
   if not square then return nil end
   local p = square:getPlayer()
-  if p and p ~= localPlayer then return p end
+  if p and p ~= localPlayer and notAnimal(p) then return p end
 
   local mobiles = square:getMovingObjects()
   if mobiles then
     for i = 0, mobiles:size() - 1 do
       local o = mobiles:get(i)
-      if instanceof(o, "IsoPlayer") and o ~= localPlayer then
+      if instanceof(o, "IsoPlayer") and o ~= localPlayer and notAnimal(o) then
         return o
       end
     end
@@ -190,7 +195,7 @@ local function resolveContext(worldObjects, localPlayer)
     end
   end
   for _, obj in ipairs(objects) do
-    if instanceof(obj, "IsoPlayer") and obj ~= localPlayer then
+    if instanceof(obj, "IsoPlayer") and obj ~= localPlayer and notAnimal(obj) then
       return obj:getSquare(), nil, obj
     end
   end

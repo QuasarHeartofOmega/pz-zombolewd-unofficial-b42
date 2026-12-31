@@ -52,18 +52,22 @@ end
 function ZLMultiplayer.isRemotePlayer(obj)
     if not obj then return false end
     if not instanceof(obj, "IsoPlayer") then return false end
+    -- u9: B42 IsoAnimal derives from IsoPlayer — a companion dog is NOT a player.
+    if type(obj.isAnimal) == "function" and obj:isAnimal() then return false end
     if obj == getPlayer() then return false end
     if not (isClient() or isServer()) then return false end
-
-    -- локальная кооперация (несколько игроков на одной машине) — не remote:
-    -- оба персонажа управляются локально, прямая сцена работает.
-    for i = 0, 3 do
-        local p = getSpecificPlayer(i)
-        if p and p == obj then return false end
+    -- u9: ownership from the engine, not getUsername() (lags on join) and not split-screen indices. Local co-op still works: isLocalPlayer() is true.
+    if type(obj.isLocalPlayer) == "function" then
+        if obj:isLocalPlayer() then return false end
+    else
+        for i = 0, 3 do
+            local p = getSpecificPlayer(i)
+            if p and p == obj then return false end
+        end
     end
-
-    local name = obj:getUsername()
-    return name ~= nil and name ~= ""
+    local okId, id = pcall(obj.getOnlineID, obj)
+    if not okId or type(id) ~= "number" or id < 0 then return false end
+    return true
 end
 
 --------------------------------------------------------------------------------
@@ -279,5 +283,9 @@ local function onUpdate()
 end
 
 Events.OnPlayerUpdate.Add(onUpdate)
+
+Events.OnPlayerDeath.Add(function(p)
+    if p == getPlayer() then ZLMultiplayer._dismissPrompt() end
+end)
 
 return ZLMultiplayer

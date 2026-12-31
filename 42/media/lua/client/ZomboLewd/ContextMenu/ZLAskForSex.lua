@@ -44,19 +44,34 @@ local function onAskForSex(worldObjects, contextMenu, position, requester, targe
 
   -- Fetch random sex animation
   local availableAnimations = contextMenu.Client.AnimationUtils:getAnimations(2, maleCount, femaleCount, tags)
-  if not availableAnimations or #availableAnimations == 0 then return end
+  if not availableAnimations or #availableAnimations == 0 then
+    DebugLog.log("[ZomboLewd] u9: no animations available for tags=" .. tostring(sPosition)
+      .. " male=" .. tostring(maleCount) .. " female=" .. tostring(femaleCount))
+    return
+  end
   local randomIndex         = ZombRand(1, #availableAnimations + 1)
   local selectedAnimation   = availableAnimations[randomIndex]
   if not selectedAnimation then return end
 
   -- Мультиплеер: реальный удалённый игрок — сначала предложение, он соглашается.
   if contextMenu.Client.Multiplayer:isRemotePlayer(target) then
-    contextMenu.Client.Multiplayer:requestSex(
+    local ok = contextMenu.Client.Multiplayer:requestSex(
       requester,
       target,
       selectedAnimation.id,
       string.format("ContextMenu_AskForSex_%s", sPosition)
     )
+    if not ok then
+      DebugLog.log("[ZomboLewd] u9: requestSex refused (out of reach or not a remote player)")
+      HaloTextHelper.addBadText(requester, getText("IGUI_Phrase_out_of_reach"))
+    end
+    return
+  end
+
+  -- u9: never drive a local scene on an actor this client does not own.
+  if (isClient() or isServer()) and target ~= getPlayer()
+     and not (type(target.isLocalPlayer) == "function" and target:isLocalPlayer()) then
+    DebugLog.log("[ZomboLewd] u9: blocked local scene on a non-local actor")
     return
   end
 

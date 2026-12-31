@@ -232,6 +232,7 @@ end
 ServerCommands.SceneEnd = function(player, args)
 	if (args and args.kind or "") == "player" then
 		-- чтобы зрители сбросили зеркальное зеркало участников
+		if not Scene.isParticipant(player, args) then return end
 		Scene.endPlayers(args)
 		return
 	end
@@ -247,16 +248,12 @@ ServerCommands.AskSex = function(player, args)
 	local target = Scene.findPlayerByOnlineId(args.targetId)
 	if not target or target == player then return end
 
-	-- лёгкая проверка дистанции: предлгать можно только "рядом"
-	-- u7: predicate moved to ZLCompat.inReachSum (Manhattan, z-agnostic — the
-	-- original semantics are kept one-to-one, only the definition is shared).
+	-- u9: ask/accept/client all use the same ZLCore.inReach predicate.
 	local sqA = player:getSquare()
 	local sqB = target:getSquare()
-	if sqA and sqB then
-		if not ZLCompat.inReachSum(sqA:getX(), sqA:getY(), sqB:getX(), sqB:getY(), 12) then
-			sendServerCommand(player, ZomboLewdConfig.CommandName, "SexDeclined", { reason = "out_of_range" })
-			return
-		end
+	if not ZLCore.inReach(player, target) then
+		sendServerCommand(player, ZomboLewdConfig.CommandName, "SexDeclined", { requesterId = player:getOnlineID(), reason = "out_of_range" })
+		return
 	end
 
 	local t = pendingAsks[target:getOnlineID()] or {}
@@ -295,7 +292,18 @@ ServerCommands.AcceptSex = function(player, args)
 
 	-- u3: server-side proximity gate for player-player scenes (was client-only).
 	-- u7: same-z + Chebyshev<=3 predicate now defined in ZLCompat.inReach.
-	if not ZLCore.inReach(requester, player) then return end
+	if not ZLCore.inReach(requester, player) then
+		sendServerCommand(player, ZomboLewdConfig.CommandName, "SexDeclined", { requesterId = requester:getOnlineID(), reason = "out_of_range" })
+		sendServerCommand(requester, ZomboLewdConfig.CommandName, "SexDeclined", { requesterId = requester:getOnlineID(), reason = "out_of_range" })
+		return
+	end
+
+	-- u9: a player already inside a scene cannot start another one.
+	if Scene.isBusy(requester) or Scene.isBusy(player) then
+		sendServerCommand(player, ZomboLewdConfig.CommandName, "SexDeclined", { requesterId = requester:getOnlineID(), reason = "busy" })
+		sendServerCommand(requester, ZomboLewdConfig.CommandName, "SexDeclined", { requesterId = requester:getOnlineID(), reason = "busy" })
+		return
+	end
 
 	Scene.startPlayers(requester, player, args.animationId)
 end

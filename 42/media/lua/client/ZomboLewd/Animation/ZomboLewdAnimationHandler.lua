@@ -129,6 +129,18 @@ local function facingUnit(dir)
     return 0, 1
 end
 
+-- u9: engine truth about ownership. A remote player is never walked, snapped
+-- or realigned by this client; zombies and local co-op partners are excluded.
+local function isRemoteActor(a)
+    if not a then return false end
+    if type(a.isZombie) == "function" and a:isZombie() then return false end
+    if not (isClient() or isServer()) then return false end
+    if a == getPlayer() then return false end
+    if type(a.isLocalPlayer) == "function" then return not a:isLocalPlayer() end
+    return true
+end
+AnimationHandler.isRemoteActor = isRemoteActor
+
 --------------------------------------------------------------------------------
 -- Play: orchestrates one scene across multiple actors.
 -- visualOther (optional): actors[2..] are remote players (they are rendered
@@ -140,6 +152,8 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
     disableWalk   = disableWalk or false
     disableCancel = disableCancel or false
     visualOther   = visualOther or false
+    -- u9: a non-local partner is visual-only even when the caller forgot the flag.
+    if actors[2] and isRemoteActor(actors[2]) then visualOther = true end
 
     -- u2: a stale id from a debug row or a relay must not reach AssignPositions.
     if type(animationData) ~= "table" or type(animationData.actors) ~= "table" then
@@ -173,7 +187,7 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
     -- Move non-primary actors into position
     if not disableWalk then
         for _, actor in ipairs(actors) do
-            if actor ~= actors[1] then
+            if actor ~= actors[1] and not isRemoteActor(actor) then
                 local success = luautils.walkAdj(actor, actors[1]:getSquare(), true)
                 if not success then return end
             end
@@ -189,7 +203,14 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
             -- u8: player-player scenes use the server AcceptSex radius
             -- (COMMAND_REACH, Chebyshev<=3 on server); zombie scenes keep 1.5.
             local maxDist = visualOther and ZLCompat.COMMAND_REACH or nil
-            local ok, why = ZLCompat.reach(a:getX(), a:getY(), a:getZ(), b:getX(), b:getY(), b:getZ(), maxDist)
+            -- u9: remote partners use the very same predicate as the server gate.
+            local ok, why
+            if isRemoteActor(b) then
+                ok = ZLCompat.inReach(a:getX(), a:getY(), a:getZ(), b:getX(), b:getY(), b:getZ())
+                if not ok then why = "remote partner beyond COMMAND_REACH" end
+            else
+                ok, why = ZLCompat.reach(a:getX(), a:getY(), a:getZ(), b:getX(), b:getY(), b:getZ(), maxDist)
+            end
             if not ok then
                 DebugLog.log("[ZomboLewd] scene refused, actor " .. i .. " out of reach: " .. tostring(why))
                 if HaloTextHelper and not a:isZombie() then
@@ -267,7 +288,7 @@ function AnimationHandler.Play(worldObjects, actors, animationData, disableCance
             -- u3: initial placement. Without a snap the pair starts up to the
             -- walk residue apart and the 0.35 deadzone never corrects it.
             if not (visualOther and idx > 1) then
-                if not (isClient() and actor:isZombie()) then
+                if not (isClient() and actor:isZombie()) and not isRemoteActor(actor) then
                     actor:setX(action.holdPos.x)
                     actor:setY(action.holdPos.y)
                     actor:setZ(action.holdPos.z)
@@ -365,6 +386,7 @@ end
 -- between the animation system and the server-side AI that used to make
 -- coordinates end up slightly wrong.
 local function realignActor(character, holdPos, facing)
+    if isRemoteActor(character) then return end
     -- holdPos как правило позиция исходного персонажа
     if holdPos then
         local cx, cy, cz = character:getX(), character:getY(), character:getZ()
